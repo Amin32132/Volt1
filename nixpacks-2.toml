@@ -1,0 +1,4 @@
+# این فایل به Railway (Nixpacks) می‌گه ffmpeg رو هم نصب کنه،
+# چون .tts برای ساخت پیام صوتی بهش نیاز داره.
+[phases.setup]
+aptPkgs = ["ffmpeg"]
