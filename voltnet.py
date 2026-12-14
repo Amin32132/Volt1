@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from telethon import TelegramClient, events, functions, types, Button, utils
 from telethon.sessions import StringSession
-from telethon.errors import SessionPasswordNeededError, FloodWaitError, AdminRequiredError, ChatAdminRequiredError
+from telethon.errors import SessionPasswordNeededError, FloodWaitError, ChatAdminRequiredError
 
 try:
     import qrcode
@@ -882,7 +882,7 @@ class UserSelf:
                 else:
                     await self.c.edit_permissions(event.chat_id, reply.sender_id, send_messages=True)
                 await self.flash(event, "✅ انجام شد")
-            except (AdminRequiredError, ChatAdminRequiredError):
+            except ChatAdminRequiredError:
                 await event.edit("❌ تو این گروه ادمین نیستی")
             except Exception as e:
                 await event.edit(f"❌ نشد: {e}")
@@ -895,7 +895,7 @@ class UserSelf:
             try:
                 await self.c.pin_message(event.chat_id, reply.id, notify=False)
                 await self.flash(event, "📌 سنجاق شد")
-            except (AdminRequiredError, ChatAdminRequiredError):
+            except ChatAdminRequiredError:
                 await event.edit("❌ تو این گروه ادمین نیستی")
 
         elif cmd == "purge":
