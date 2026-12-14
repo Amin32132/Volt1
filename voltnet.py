@@ -13,13 +13,14 @@ import operator
 import os
 import random
 import re
+import secrets
 import time
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
 from telethon import TelegramClient, events, functions, types, Button, utils
 from telethon.sessions import StringSession
-from telethon.errors import SessionPasswordNeededError, FloodWaitError, ChatAdminRequiredError
+from telethon.errors import SessionPasswordNeededError, FloodWaitError, AdminRequiredError, ChatAdminRequiredError
 
 try:
     import qrcode
@@ -54,7 +55,8 @@ PLANS = [
 ]
 MAX_USERS = 50
 HTTP_PORT = int(os.environ.get("PORT", "8080"))
-MINI_APP_URL = os.environ.get("MINI_APP_URL", "")  # بعد از دیپلوی، آدرس miniapp.html رو اینجا بذار
+MINI_APP_URL = os.environ.get("MINI_APP_URL", "")  # بعد از دیپلوی، آدرس ریلوی‌ت + /app رو اینجا بذار
+MINIAPP_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html")
 # =============================================================
 
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
@@ -69,15 +71,22 @@ logging_in = set()
 pending_pass = {}
 pending_receipt = {}
 
+phone_login_states = {}    # uid -> {"client", "phone", "phone_code_hash", "code", "msg_id", "bot_client"}
+awaiting_phone_input = {}  # uid -> bot_client
+
 agents_cfg = {}          # نمایندگی‌ها: uid -> تنظیمات
 agent_clients = {}       # uid -> نمونهٔ کلاینتِ رباتِ نمایندگی (فقط در حافظه)
 agent_pending_receipt = {}  # uid مشتری -> {"agent": uid نماینده, "plan": شمارهٔ پلن}
+leaderboard = {}         # uid -> {"name","wins","plays"} برای بازی‌های مینی‌اپ
+appkeys = {}             # کلید(رشته) -> uid ، برای ورود از برنامهٔ اندروید
 
 SESSIONS_FILE = "sessions.json"
 SUBS_FILE = "subs.json"
 AUTO_FILE = "auto.json"
 CLOCK_FILE = "clock.json"
 AGENTS_FILE = "agents.json"
+LEADER_FILE = "leaderboard.json"
+APPKEYS_FILE = "appkeys.json"
 EXTRA_FILE = "extra.json"   # یادداشت، یادآوری، زمان‌بندی، دستور اختصاصی، خوش‌آمد، آمار
 
 extra_cfg = {}
@@ -116,6 +125,63 @@ def save_auto(): _save(AUTO_FILE, auto_cfg)
 def save_clock(): _save(CLOCK_FILE, clock_cfg)
 def save_extra(): _save(EXTRA_FILE, extra_cfg)
 def save_agents(): _save(AGENTS_FILE, agents_cfg)
+def save_leaderboard(): _save(LEADER_FILE, leaderboard)
+
+
+def load_appkeys():
+    # کلیدها رشتهٔ تصادفی‌ان، نه عدد — پس از _load عمومی (که کلیدها رو int می‌کنه) استفاده نمی‌کنیم
+    if os.path.exists(APPKEYS_FILE):
+        try:
+            with open(APPKEYS_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+
+def save_appkeys():
+    with open(APPKEYS_FILE, "w", encoding="utf-8") as f:
+        json.dump(appkeys, f, ensure_ascii=False)
+    try:
+        os.chmod(APPKEYS_FILE, 0o600)
+    except Exception:
+        pass
+
+
+def new_appkey():
+    return secrets.token_urlsafe(18)
+
+
+def get_appkey(uid):
+    return get_extra(uid).get("appkey")
+
+
+def set_appkey(uid, key):
+    e = get_extra(uid)
+    old = e.get("appkey")
+    if old and old in appkeys:
+        appkeys.pop(old, None)
+    e["appkey"] = key
+    appkeys[key] = uid
+    save_extra()
+    save_appkeys()
+
+
+def ensure_appkey(uid):
+    e = get_extra(uid)
+    if not e.get("appkey"):
+        set_appkey(uid, new_appkey())
+    return e["appkey"]
+
+
+def app_lookup(key):
+    """برمی‌گردونه (uid, خطا). خطا یکی از این‌هاست: None (سالم)، 'invalid'، 'expired'."""
+    uid = appkeys.get(key)
+    if uid is None:
+        return None, "invalid"
+    if not has_sub(uid):
+        return uid, "expired"
+    return uid, None
 
 
 def is_active_agent(uid):
@@ -269,38 +335,23 @@ def make_qr(url):
 
 
 # ---------------------------------------------------------------
-#  تبدیل تاریخ (میلادی ← شمسی) — الگوریتم قطعی، بدون کتابخونهٔ جانبی
+#  تبدیل تاریخ (میلادی ← شمسی) — با کتابخونهٔ jdatetime (دقیق و تست‌شده)
 # ---------------------------------------------------------------
 
-def gregorian_to_jalali(gy, gm, gd):
-    g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
-    if gy > 1600:
-        jy, gy2 = 979, gy - 1600
-    else:
-        jy, gy2 = 0, gy - 621
-    gy2 = gy2 + 1 if gm > 2 else gy2
-    days = 365 * gy2 + (gy2 + 3) // 4 - (gy2 + 99) // 100 + (gy2 + 399) // 400 - 80 + gd + g_d_m[gm - 1]
-    jy += 33 * (days // 12053)
-    days %= 12053
-    jy += 4 * (days // 1461)
-    days %= 1461
-    if days > 365:
-        jy += (days - 1) // 365
-        days = (days - 1) % 365
-    if days < 186:
-        jm, jd = 1 + days // 31, 1 + (days % 31)
-    else:
-        jm, jd = 7 + (days - 186) // 30, 1 + ((days - 186) % 30)
-    return jy, jm, jd
-
+try:
+    import jdatetime
+except ImportError:
+    jdatetime = None
 
 JALALI_MONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
                  "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"]
 
 
 def jalali_str(dt):
-    jy, jm, jd = gregorian_to_jalali(dt.year, dt.month, dt.day)
-    return f"{jd} {JALALI_MONTHS[jm - 1]} {jy}"
+    if not jdatetime:
+        return "❌ ماژول jdatetime نصب نیست."
+    j = jdatetime.date.fromgregorian(day=dt.day, month=dt.month, year=dt.year)
+    return f"{j.day} {JALALI_MONTHS[j.month - 1]} {j.year}"
 
 
 # ---------------------------------------------------------------
@@ -676,6 +727,7 @@ class UserSelf:
                 return
             await event.edit("🎙 در حال ساخت پیام صوتی…")
             ogg_path = None
+            mp3_path = None
             try:
                 mp3_path = f"tts_{self.uid}_{int(time.time())}.mp3"
                 await asyncio.to_thread(lambda: gTTS(text=arg[:500], lang="fa").save(mp3_path))
@@ -830,7 +882,7 @@ class UserSelf:
                 else:
                     await self.c.edit_permissions(event.chat_id, reply.sender_id, send_messages=True)
                 await self.flash(event, "✅ انجام شد")
-            except ChatAdminRequiredError:
+            except (AdminRequiredError, ChatAdminRequiredError):
                 await event.edit("❌ تو این گروه ادمین نیستی")
             except Exception as e:
                 await event.edit(f"❌ نشد: {e}")
@@ -843,7 +895,7 @@ class UserSelf:
             try:
                 await self.c.pin_message(event.chat_id, reply.id, notify=False)
                 await self.flash(event, "📌 سنجاق شد")
-            except ChatAdminRequiredError:
+            except (AdminRequiredError, ChatAdminRequiredError):
                 await event.edit("❌ تو این گروه ادمین نیستی")
 
         elif cmd == "purge":
@@ -1122,7 +1174,7 @@ START_TEXT = (
     "⚡️ **VoltNet Self**\n\n"
     "سلف حرفه‌ای تلگرام با ساعت کنار اسم، پاسخ خودکار، کارهای خودکار و ابزارهای بیشتر.\n\n"
     "🔐 **قبل از شروع بدون:**\n"
-    "• ورود با «اتصال دستگاه» رسمی تلگرام انجام می‌شه. کد ورود نمی‌خوایم.\n"
+    "• ورود با شماره تلفن و کد ورود (کیبورد شیشه‌ای امن) انجام می‌شه.\n"
     "• هر موقع خواستی /logout بزن تا کامل حذف بشه.\n"
     "• پیشنهاد: رمز دومرحله‌ای (2FA) داشته باش."
 )
@@ -1271,6 +1323,84 @@ async def on_agentstatus(event):
         f"سهم تو ({a.get('commission', 20)}٪ از فروش): {commission_amount:,} تومان")
 
 
+@bot.on(events.NewMessage(pattern=r"^/backupall$", func=lambda e: e.is_private))
+async def on_backupall(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    await event.respond("📦 در حال آماده‌سازی بکاپ کامل…")
+    data = {
+        "sessions": sessions, "subs": subs, "auto": auto_cfg, "clock": clock_cfg,
+        "extra": extra_cfg, "agents": agents_cfg, "leaderboard": leaderboard,
+        "appkeys": appkeys,
+    }
+    buf = io.BytesIO(json.dumps(data, ensure_ascii=False, indent=2).encode())
+    buf.name = f"voltnet_full_backup_{int(time.time())}.json"
+    await bot.send_file(
+        ADMIN_ID, buf,
+        caption="📦 بکاپ کامل VoltNet Self\nاین فایل رو جایی امن نگه دار.\n\n"
+                "برای بازگردانی (رو همین اکانت یا یه ربات/سرور جدید):\n"
+                "رو همین فایل ریپلای کن و `/restoreall` بزن.")
+
+
+@bot.on(events.NewMessage(pattern=r"^/restoreall$", func=lambda e: e.is_private))
+async def on_restoreall(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    reply = await event.get_reply_message()
+    if not reply or not reply.document:
+        await event.respond("❌ اول روی فایل بکاپ (همونی که `/backupall` داد) ریپلای کن، بعد `/restoreall` بزن.")
+        return
+    msg = await event.respond("⏳ در حال بازگردانی…")
+    try:
+        raw = await reply.download_media(file=bytes)
+        data = json.loads(raw.decode("utf-8"))
+
+        def conv(d):
+            return {int(k): v for k, v in d.items()}
+
+        sessions.clear(); sessions.update(conv(data.get("sessions", {})))
+        subs.clear(); subs.update(conv(data.get("subs", {})))
+        auto_cfg.clear(); auto_cfg.update(conv(data.get("auto", {})))
+        clock_cfg.clear(); clock_cfg.update(conv(data.get("clock", {})))
+        extra_cfg.clear(); extra_cfg.update(conv(data.get("extra", {})))
+        agents_cfg.clear(); agents_cfg.update(conv(data.get("agents", {})))
+        leaderboard.clear(); leaderboard.update(conv(data.get("leaderboard", {})))
+        appkeys.clear(); appkeys.update(data.get("appkeys", {}))
+        save_sessions(); save_subs(); save_auto(); save_clock()
+        save_extra(); save_agents(); save_leaderboard(); save_appkeys()
+
+        await msg.edit("⏳ بکاپ لود شد، الان سلف‌ها و ربات‌های نمایندگی رو روشن می‌کنم…")
+
+        for uid in list(selves):
+            try:
+                await selves.pop(uid).stop()
+            except Exception:
+                pass
+        await load_all()
+
+        for uid, c in list(agent_clients.items()):
+            try:
+                await c.disconnect()
+            except Exception:
+                pass
+        agent_clients.clear()
+        for uid, a in list(agents_cfg.items()):
+            if a.get("enabled") and a.get("token") and is_active_agent(uid):
+                try:
+                    await start_agent_bot(uid)
+                except Exception as e:
+                    print("agent restore error:", uid, e)
+
+        await msg.edit(
+            f"✅ بازگردانی کامل شد.\n"
+            f"👥 {len(sessions)} حساب، 🧑‍💼 {len(agents_cfg)} نماینده، 🟢 {len(selves)} سلف روشن.\n\n"
+            "نکته: اگه سشن قدیمی (سروری که قبلاً باز بوده) هنوز جایی روشنه، اول اونو خاموش کن "
+            "تا با این یکی تداخل نکنه.")
+    except Exception as e:
+        print("restoreall error:", e)
+        await msg.edit(f"❌ بازگردانی انجام نشد: {e}")
+
+
 @bot.on(events.NewMessage(pattern=r"^/buy$", func=lambda e: e.is_private))
 async def on_buy(event):
     await show_plans(event)
@@ -1278,7 +1408,9 @@ async def on_buy(event):
 
 @bot.on(events.NewMessage(pattern=r"^/cancel$", func=lambda e: e.is_private))
 async def on_cancel(event):
-    pending_receipt.pop(event.sender_id, None)
+    uid = event.sender_id
+    pending_receipt.pop(uid, None)
+    await cleanup_phone_login(uid)
     await event.respond("انصراف داده شد.")
 
 
@@ -1295,6 +1427,25 @@ async def on_logout_cmd(event):
 @bot.on(events.NewMessage(pattern=r"^/login$", func=lambda e: e.is_private))
 async def on_login_cmd(event):
     await do_login(event)
+
+
+@bot.on(events.NewMessage(pattern=r"^/appkey$", func=lambda e: e.is_private))
+async def on_appkey(event):
+    uid = event.sender_id
+    key = ensure_appkey(uid)
+    await event.respond(
+        f"🔑 **کلید برنامهٔ اندروید**\n`{key}`\n\n"
+        "این کلید رو تو برنامه وارد کن تا به سلفت وصل بشه.\n"
+        "⚠️ این کلید فقط مال خودته و معادل رمز عبورته — به کسی ندش.\n"
+        "تا وقتی اشتراکت فعاله کار می‌کنه؛ اگه تموم بشه برنامه میگه «کلید منقضی شده».",
+        buttons=[[Button.inline("🔁 ساخت کلید جدید (کلید قبلی غیرفعال می‌شه)", b"newkey")]])
+
+
+@bot.on(events.NewMessage(pattern=r"^/newappkey$", func=lambda e: e.is_private))
+async def on_newappkey(event):
+    uid = event.sender_id
+    set_appkey(uid, new_appkey())
+    await event.respond(f"✅ کلید جدید ساخته شد:\n`{get_appkey(uid)}`\n\nکلید قبلی همین الان از کار افتاد.")
 
 
 @bot.on(events.CallbackQuery)
@@ -1318,6 +1469,12 @@ async def on_button(event):
         await event.answer(); await choose_plan(event)
     elif data.startswith((b"ok:", b"no:")):
         await admin_decide(event)
+    elif data == b"newkey":
+        await event.answer()
+        set_appkey(event.sender_id, new_appkey())
+        await event.respond(f"✅ کلید جدید ساخته شد:\n`{get_appkey(event.sender_id)}`\n\nکلید قبلی از کار افتاد.")
+    elif data.startswith(b"otp:"):
+        await handle_otp_keypad(event, bot)
 
 
 @bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in pending_pass))
@@ -1332,6 +1489,11 @@ async def on_password(event):
         await event.delete()
     except Exception:
         pass
+
+
+@bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in awaiting_phone_input))
+async def on_phone_input_main(event):
+    await handle_phone_received(event, bot)
 
 
 @bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in pending_receipt))
@@ -1433,7 +1595,14 @@ async def start_agent_bot(agent_uid):
 
     @client.on(events.NewMessage(pattern=r"^/login$", func=lambda e: e.is_private))
     async def a_login(event):
-        await do_login(event)
+        await do_login(event, bot_client=client)
+
+    @client.on(events.NewMessage(pattern=r"^/cancel$", func=lambda e: e.is_private))
+    async def a_cancel(event):
+        uid = event.sender_id
+        agent_pending_receipt.pop(uid, None)
+        await cleanup_phone_login(uid)
+        await event.respond("انصراف داده شد.")
 
     @client.on(events.NewMessage(pattern=r"^/logout$", func=lambda e: e.is_private))
     async def a_logout(event):
@@ -1442,6 +1611,23 @@ async def start_agent_bot(agent_uid):
     @client.on(events.NewMessage(pattern=r"^/status$", func=lambda e: e.is_private))
     async def a_status(event):
         await show_status(event)
+
+    @client.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in pending_pass))
+    async def a_password(event):
+        text = event.raw_text or ""
+        if text.startswith("/"):
+            return
+        fut = pending_pass.get(event.sender_id)
+        if fut and not fut.done():
+            fut.set_result(text)
+        try:
+            await event.delete()
+        except Exception:
+            pass
+
+    @client.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in awaiting_phone_input))
+    async def a_phone_input(event):
+        await handle_phone_received(event, client)
 
     @client.on(events.CallbackQuery)
     async def a_callback(event):
@@ -1455,7 +1641,9 @@ async def start_agent_bot(agent_uid):
         elif data == "a:status":
             await event.answer(); await show_status(event)
         elif data == "a:login":
-            await event.answer(); await do_login(event)
+            await event.answer(); await do_login(event, bot_client=client)
+        elif data.startswith("otp:"):
+            await handle_otp_keypad(event, client)
         elif data.startswith("a:plan:"):
             await event.answer()
             i = int(data.split(":")[2])
@@ -1475,7 +1663,7 @@ async def start_agent_bot(agent_uid):
                 return
             parts = data.split(":")
             customer_uid = int(parts[2])
-            if parts[0] == "a:ok":
+            if parts[1] == "ok":
                 plan_i = int(parts[3])
                 p = PLANS[plan_i]
                 await activate(customer_uid, p["days"])
@@ -1587,13 +1775,73 @@ async def clock_action(event):
     await show_clock_panel(event, edit=True)
 
 
-async def do_login(event):
+# ---------------------------------------------------------------
+#  ورود با شماره تلفن و کیبورد شیشه‌ای کد ورود (بدون QR Code)
+# ---------------------------------------------------------------
+
+def _keypad_view(uid):
+    st = phone_login_states.get(uid) or {}
+    code = st.get("code", "")
+    shown = " ".join(code) if code else "—"
+    rows = [
+        [
+            Button.inline("1️⃣ 1", b"otp:d:1"),
+            Button.inline("2️⃣ 2", b"otp:d:2"),
+            Button.inline("3️⃣ 3", b"otp:d:3"),
+        ],
+        [
+            Button.inline("4️⃣ 4", b"otp:d:4"),
+            Button.inline("5️⃣ 5", b"otp:d:5"),
+            Button.inline("6️⃣ 6", b"otp:d:6"),
+        ],
+        [
+            Button.inline("7️⃣ 7", b"otp:d:7"),
+            Button.inline("8️⃣ 8", b"otp:d:8"),
+            Button.inline("9️⃣ 9", b"otp:d:9"),
+        ],
+        [
+            Button.inline("⌫", b"otp:back"),
+            Button.inline("0️⃣ 0", b"otp:d:0"),
+            Button.inline("✅", b"otp:ok"),
+        ],
+        [
+            Button.inline("کد نیومد؟ دوباره بفرست 🔄", b"otp:resend"),
+        ],
+        [
+            Button.inline("❌ لغو ورود", b"otp:cancel"),
+        ],
+    ]
+    text = (
+        "🔢 **کد ورود را وارد کنید**\n\n"
+        "تلگرام یک کد ورود به حساب شما فرستاد. کد را با دکمه‌های زیر وارد کنید و بعد ✅ را بزنید.\n\n"
+        "🔔 کد به تلگرام همین شماره (روی دستگاه دیگر) فرستاده شد — نه اینجا، نه پیامک.\n\n"
+        f"**کد:** `{shown}`\n\n"
+        "🔒 کد اینجا نمایش داده نمی‌شود تا تلگرام حساب شما را محدود نکند."
+    )
+    return text, rows
+
+
+async def cleanup_phone_login(uid):
+    awaiting_phone_input.pop(uid, None)
+    st = phone_login_states.pop(uid, None)
+    if st:
+        logging_in.discard(uid)
+        c = st.get("client")
+        if c:
+            try:
+                await c.disconnect()
+            except Exception:
+                pass
+
+
+async def do_login(event, bot_client=None):
     uid = event.sender_id
+    active_bot = bot_client or bot
     if uid in selves:
         await event.respond("✅ سلف تو از قبل روشنه. `.help` را در تلگرام بزن.")
         return
-    if uid in logging_in:
-        await event.respond("⏳ ورود در حال انجامه.")
+    if uid in logging_in or uid in phone_login_states or uid in awaiting_phone_input:
+        await event.respond("⏳ ورود در حال انجامه. برای لغو /cancel بزن.")
         return
     if not has_sub(uid):
         await event.respond("🔒 برای ساخت سلف اشتراک لازمه.\n🎁 تست رایگان یا 💳 خرید: /start یا /buy را بزن.")
@@ -1602,68 +1850,186 @@ async def do_login(event):
         await event.respond("😔 ظرفیت فعلاً پره. بعداً امتحان کن.")
         return
 
+    awaiting_phone_input[uid] = active_bot
+    await event.respond(
+        "📱 **شماره تلفن حسابت رو با کد کشور بفرست**\n"
+        "مثال: `+989123456789`\n\n"
+        "انصراف: /cancel"
+    )
+
+
+async def handle_phone_received(event, bot_client):
+    uid = event.sender_id
+    raw = (event.raw_text or "").strip()
+    if raw.startswith("/"):
+        return
+
+    phone = re.sub(r"[\s\-()]", "", raw)
+    if not re.match(r"^\+?\d{7,15}$", phone):
+        await event.respond("❌ شماره معتبر نیست. با کد کشور بفرست (مثل `+989123456789`) یا /cancel بزن.")
+        return
+    if not phone.startswith("+"):
+        phone = "+" + phone
+
+    awaiting_phone_input.pop(uid, None)
     logging_in.add(uid)
+    wait_msg = await event.respond("⏳ در حال ارسال کد ورود به تلگرام…")
     client = TelegramClient(StringSession(), API_ID, API_HASH)
     try:
         await client.connect()
-        qr = await client.qr_login()
-        text = ("🔗 **اگه تلگرام همین گوشیته:** دکمه رو بزن و «تایید» کن.\n\n"
-                "📷 **اگه ربات رو روی دستگاه دیگه‌ای باز کردی:** با گوشیت برو "
-                "تنظیمات ← Devices ← Link Desktop Device و عکس QR رو اسکن کن.")
-        msg = await event.respond(text, file=make_qr(qr.url), buttons=[Button.url("✅ اتصال حساب من", qr.url)])
-
-        deadline = time.time() + 180
-        while True:
-            try:
-                await qr.wait(25)
-                break
-            except asyncio.TimeoutError:
-                if time.time() > deadline:
-                    await msg.edit("⌛ زمان تموم شد. دوباره /login بزن.")
-                    return
-                await qr.recreate()
-                btn = [Button.url("✅ اتصال حساب من", qr.url)]
-                img = make_qr(qr.url)
-                try:
-                    if img:
-                        await msg.edit(text, file=img, buttons=btn)
-                    else:
-                        await msg.edit(text, buttons=btn)
-                except Exception:
-                    msg = await event.respond(text, file=make_qr(qr.url), buttons=btn)
-            except SessionPasswordNeededError:
-                fut = asyncio.get_event_loop().create_future()
-                pending_pass[uid] = fut
-                await event.respond("🔑 رمز دومرحله‌ای حسابت رو بفرست. بعد از دریافت، پیامت پاک می‌شه.")
-                try:
-                    pw = await asyncio.wait_for(fut, 120)
-                finally:
-                    pending_pass.pop(uid, None)
-                await client.sign_in(password=pw)
-                break
-
-        sessions[uid] = client.session.save()
-        save_sessions()
-        selves[uid] = UserSelf(client, uid)
-        await event.respond("🎉 سلفت روشن شد! در تلگرام بنویس `.help`")
-        client = None
-    except asyncio.TimeoutError:
-        await event.respond("⌛ زمان تموم شد. دوباره /login بزن.")
-    except Exception as e:
-        print("login error:", e)
-        await event.respond("❌ ورود انجام نشد. دوباره /login بزن.")
-    finally:
+        sent = await client.send_code_request(phone)
+        phone_login_states[uid] = {
+            "client": client,
+            "phone": phone,
+            "phone_code_hash": sent.phone_code_hash,
+            "code": "",
+            "bot_client": bot_client,
+        }
+        try:
+            await wait_msg.delete()
+        except Exception:
+            pass
+        text, buttons = _keypad_view(uid)
+        msg = await bot_client.send_message(event.chat_id, text, buttons=buttons)
+        phone_login_states[uid]["msg_id"] = msg.id
+    except FloodWaitError as e:
         logging_in.discard(uid)
-        pending_pass.pop(uid, None)
-        if client is not None:
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+        await wait_msg.edit(f"⏳ تلگرام محدودیت زمانی (`{e.seconds}` ثانیه) گذاشته. کمی بعد دوباره /login بزن.")
+    except Exception as e:
+        logging_in.discard(uid)
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+        print("send_code error:", e)
+        await wait_msg.edit("❌ ارسال کد انجام نشد. شماره رو چک کن و دوباره /login بزن.")
+
+
+async def _finish_phone_login(uid, client, bot_client, chat_id, msg_id=None):
+    sessions[uid] = client.session.save()
+    save_sessions()
+    selves[uid] = UserSelf(client, uid)
+    phone_login_states.pop(uid, None)
+    logging_in.discard(uid)
+    if msg_id:
+        try:
+            await bot_client.edit_message(chat_id, msg_id, "✅ کد تایید شد!", buttons=None)
+        except Exception:
+            pass
+    await bot_client.send_message(chat_id, "🎉 سلفت روشن شد! در تلگرام بنویس `.help`")
+
+
+async def handle_otp_keypad(event, bot_client):
+    uid = event.sender_id
+    st = phone_login_states.get(uid)
+    if not st:
+        await event.answer("نشست ورود منقضی شده. دوباره /login بزن.", alert=True)
+        return
+
+    parts = event.data.decode().split(":")
+    action = parts[1]
+
+    if action == "d":
+        digit = parts[2]
+        if len(st["code"]) < 8:
+            st["code"] += digit
+        await event.answer()
+        text, buttons = _keypad_view(uid)
+        try:
+            await event.edit(text, buttons=buttons)
+        except Exception:
+            pass
+
+    elif action == "back":
+        if st["code"]:
+            st["code"] = st["code"][:-1]
+        await event.answer()
+        text, buttons = _keypad_view(uid)
+        try:
+            await event.edit(text, buttons=buttons)
+        except Exception:
+            pass
+
+    elif action == "resend":
+        try:
+            sent = await st["client"].send_code_request(st["phone"])
+            st["phone_code_hash"] = sent.phone_code_hash
+            st["code"] = ""
+            await event.answer("🔄 کد جدید فرستاده شد.", alert=True)
+            text, buttons = _keypad_view(uid)
+            await event.edit(text, buttons=buttons)
+        except FloodWaitError as e:
+            await event.answer(f"⏳ {e.seconds} ثانیه صبر کن.", alert=True)
+        except Exception as e:
+            print("resend code error:", e)
+            await event.answer("❌ خطا در ارسال مجدد کد.", alert=True)
+
+    elif action == "cancel":
+        await cleanup_phone_login(uid)
+        await event.answer("لغو شد.")
+        try:
+            await event.edit("❌ ورود لغو شد.", buttons=None)
+        except Exception:
+            pass
+
+    elif action == "ok":
+        code = st["code"].strip()
+        if not code:
+            await event.answer("اول کد را با دکمه‌ها وارد کن.", alert=True)
+            return
+        await event.answer("⏳ در حال بررسی کد…")
+        client = st["client"]
+        msg_id = st.get("msg_id")
+        try:
+            await client.sign_in(phone=st["phone"], code=code, phone_code_hash=st["phone_code_hash"])
+            await _finish_phone_login(uid, client, bot_client, event.chat_id, msg_id)
+        except SessionPasswordNeededError:
+            phone_login_states.pop(uid, None)
             try:
-                await client.disconnect()
+                await event.edit("🔑 رمز دومرحله‌ای حسابت رو بفرست. بعد از دریافت، پیامت پاک می‌شه.", buttons=None)
+            except Exception:
+                pass
+            fut = asyncio.get_event_loop().create_future()
+            pending_pass[uid] = fut
+            try:
+                pw = await asyncio.wait_for(fut, 120)
+                await client.sign_in(password=pw)
+                await _finish_phone_login(uid, client, bot_client, event.chat_id, None)
+            except asyncio.TimeoutError:
+                logging_in.discard(uid)
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+                await bot_client.send_message(event.chat_id, "⌛ زمان تموم شد. دوباره /login بزن.")
+            except Exception as e:
+                logging_in.discard(uid)
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+                print("2fa login error:", e)
+                await bot_client.send_message(event.chat_id, "❌ رمز دومرحله‌ای اشتباه بود. دوباره /login بزن.")
+            finally:
+                pending_pass.pop(uid, None)
+        except Exception as e:
+            st["code"] = ""
+            print("sign_in code error:", e)
+            await event.answer("❌ کد اشتباه یا منقضی شده.", alert=True)
+            text, buttons = _keypad_view(uid)
+            try:
+                await event.edit(text, buttons=buttons)
             except Exception:
                 pass
 
 
 async def do_logout(event):
     uid = event.sender_id
+    await cleanup_phone_login(uid)
     s = selves.pop(uid, None)
     if not s:
         if uid in sessions:
@@ -1786,14 +2152,125 @@ async def api_toggle_afk(request):
     return web.json_response({"ok": True})
 
 
+# ---------------------------------------------------------------
+#  API مخصوص برنامهٔ اندروید — ورود با «کلید»، نه با آیدی خام
+# ---------------------------------------------------------------
+
+async def api_app_login(request):
+    body = await request.json()
+    key = (body.get("key") or "").strip()
+    if not key:
+        return web.json_response({"error": "invalid"}, status=404)
+    uid, err = app_lookup(key)
+    if err == "invalid":
+        return web.json_response({"error": "invalid"}, status=404)
+    if err == "expired":
+        return web.json_response({"error": "expired"}, status=403)
+    s = selves.get(uid)
+    data = await s.status_dict() if s else {}
+    data["logged_in"] = uid in selves
+    data["sub_left"] = left_text(uid)
+    return web.json_response(data)
+
+
+async def api_app_action(request):
+    body = await request.json()
+    key = (body.get("key") or "").strip()
+    uid, err = app_lookup(key)
+    if err == "invalid":
+        return web.json_response({"error": "invalid"}, status=404)
+    if err == "expired":
+        return web.json_response({"error": "expired"}, status=403)
+    s = selves.get(uid)
+    if not s:
+        return web.json_response({"error": "no_self"}, status=404)
+    action = body.get("action")
+    if action == "clock":
+        if body.get("enabled"):
+            await s.clock_enable()
+            if "font" in body:
+                await s.set_font(int(body["font"]))
+        else:
+            await s.clock_disable()
+    elif action == "afk":
+        if body.get("enabled"):
+            s.afk = body.get("text") or "الان آنلاین نیستم"
+            s.afk_since = time.time()
+            s.replied = set()
+        else:
+            s.afk = None
+    else:
+        return web.json_response({"error": "unknown_action"}, status=400)
+    return web.json_response({"ok": True})
+
+
+@web.middleware
+async def cors_middleware(request, handler):
+    # مینی‌اپ معمولاً رو یه دامنهٔ دیگه (مثل GitHub Pages) هاست می‌شه، نه رو همین سرور؛
+    # بدون این هدرها مرورگر درخواست‌های fetch رو مسدود می‌کنه و صفحه هیچ‌وقت لود نمی‌شه.
+    if request.method == "OPTIONS":
+        resp = web.Response()
+    else:
+        try:
+            resp = await handler(request)
+        except web.HTTPException as e:
+            resp = e
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    return resp
+
+
+async def api_game_play(request):
+    body = await request.json()
+    uid = int(body.get("uid", 0))
+    game = body.get("game", "dice")
+    name = (body.get("name") or str(uid))[:32]
+    if game == "flip":
+        val, win = random.choice(["شیر", "خط"]), random.random() < 0.5
+    elif game == "roll":
+        val = random.randint(1, 100)
+        win = val >= 80
+    else:
+        val = random.randint(1, 6)
+        win = val >= 5
+    entry = leaderboard.setdefault(uid, {"name": name, "wins": 0, "plays": 0})
+    entry["name"] = name
+    entry["plays"] += 1
+    if win:
+        entry["wins"] += 1
+    save_leaderboard()
+    return web.json_response({"result": val, "win": win, "wins": entry["wins"], "plays": entry["plays"]})
+
+
+async def api_leaderboard(request):
+    top = sorted(
+        ({"name": v["name"], "wins": v["wins"], "plays": v["plays"]} for v in leaderboard.values()),
+        key=lambda x: (-x["wins"], x["plays"]))[:10]
+    return web.json_response({"top": top})
+
+
+async def serve_miniapp(request):
+    if not os.path.exists(MINIAPP_PATH):
+        return web.Response(text="miniapp.html پیدا نشد؛ باید کنار voltnet.py باشه.", status=404)
+    return web.FileResponse(MINIAPP_PATH)
+
+
 async def start_http_server():
     if web is None:
         print("⚠️ aiohttp نصب نیست؛ API مینی‌اپ غیرفعاله (pip install aiohttp)")
         return
-    app = web.Application()
+    app = web.Application(middlewares=[cors_middleware])
+    app.router.add_get("/", serve_miniapp)
+    app.router.add_get("/app", serve_miniapp)
     app.router.add_get("/api/status", api_status)
     app.router.add_post("/api/clock", api_toggle_clock)
     app.router.add_post("/api/afk", api_toggle_afk)
+    app.router.add_post("/api/app/login", api_app_login)
+    app.router.add_post("/api/app/action", api_app_action)
+    app.router.add_post("/api/game", api_game_play)
+    app.router.add_get("/api/leaderboard", api_leaderboard)
+    app.router.add_route("OPTIONS", "/{tail:.*}", lambda r: web.Response())
     app.router.add_get("/health", lambda r: web.Response(text="ok"))
     runner = web.AppRunner(app)
     await runner.setup()
@@ -1811,6 +2288,8 @@ async def main():
     clock_cfg.update(_load(CLOCK_FILE))
     extra_cfg.update(_load(EXTRA_FILE))
     agents_cfg.update(_load(AGENTS_FILE))
+    leaderboard.update(_load(LEADER_FILE))
+    appkeys.update(load_appkeys())
 
     await bot.start(bot_token=BOT_TOKEN)
     await load_all()
