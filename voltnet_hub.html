@@ -6,12 +6,6 @@
   <title>VoltNet Hub</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    @property --angle {
-      syntax: "<angle>";
-      initial-value: 0deg;
-      inherits: false;
-    }
-
     :root {
       --bg: #04060c;
       --surface: rgba(13, 20, 40, 0.78);
@@ -43,7 +37,7 @@
       position: relative;
     }
 
-    /* اسپلش ورودی V کاملاً مرکزچین */
+    /* اسپلش ورودی V */
     .v-splash {
       position: fixed;
       inset: 0;
@@ -82,7 +76,7 @@
       position: absolute;
       inset: 0;
       border-radius: 42px;
-      border: 2px solid rgba(56, 189, 248, 0.55);
+      border: 2px solid rgba(56, 189, 248, 0.6);
       box-shadow: 0 0 28px rgba(56, 189, 248, 0.35), inset 0 0 22px rgba(168, 85, 247, 0.28);
       animation: haloSpin 3.2s linear infinite;
     }
@@ -230,10 +224,6 @@
     @keyframes orbMove {
       0% { transform: translate(0, 0); }
       100% { transform: translate(18px, 20px); }
-    }
-
-    @keyframes spinAngle {
-      to { --angle: 360deg; }
     }
 
     @keyframes pulseDot {
