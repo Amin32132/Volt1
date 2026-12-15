@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
-# VoltNet Self — ربات مدیر سلف چندکاربره + فروش اشتراک + مینی‌اپ
-# ساخته‌شده با Telethon + aiohttp
-#
-# نصب:  pip install telethon aiohttp qrcode
-# اجرا:  python voltnet.py   (یا روی Railway دیپلویش کن)
+# VoltNet Self — نسخه جامع یکپارچه (کاربر نامحدود + مینی‌اپ داخلی)
 
 import asyncio
 import ast
+import base64
+import hashlib
 import io
 import json
 import operator
@@ -14,13 +12,19 @@ import os
 import random
 import re
 import secrets
+import string
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from telethon import TelegramClient, events, functions, types, Button, utils
+from telethon import Button, TelegramClient, events, functions, utils
+from telethon.errors import (
+    AdminRequiredError,
+    ChatAdminRequiredError,
+    FloodWaitError,
+    SessionPasswordNeededError,
+)
 from telethon.sessions import StringSession
-from telethon.errors import SessionPasswordNeededError, FloodWaitError, ChatAdminRequiredError
 
 try:
     import qrcode
@@ -33,31 +37,382 @@ except ImportError:
     gTTS = None
 
 try:
-    import aiohttp
     from aiohttp import web
 except ImportError:
-    aiohttp = None
     web = None
 
-# ============ تنظیمات اصلی — این چند خط رو پر کن ============
+try:
+    import jdatetime
+except ImportError:
+    jdatetime = None
+
+# ============ تنظیمات اصلی ============
 API_ID = int(os.environ.get("API_ID", "123456"))
 API_HASH = os.environ.get("API_HASH", "put_your_api_hash_here")
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "put_bot_token_here")
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "0"))
+LOG_CHANNEL_ENV = os.environ.get("LOG_CHANNEL", "").strip()
+MAIN_BOT_USERNAME_ENV = os.environ.get("MAIN_BOT_USERNAME", "").strip().lstrip("@")
 
 CARD_NUMBER = os.environ.get("CARD_NUMBER", "6037-0000-0000-0000")
 CARD_OWNER = os.environ.get("CARD_OWNER", "نام صاحب کارت")
-TRIAL_DAYS = 1
-PLANS = [
-    {"name": "۷ روزه", "days": 7, "price": 30000},
-    {"name": "۳۰ روزه", "days": 30, "price": 90000},
-    {"name": "۹۰ روزه", "days": 90, "price": 220000},
+TRIAL_DAYS = int(os.environ.get("TRIAL_DAYS", "1"))
+DEFAULT_INITIAL_COINS = int(os.environ.get("INITIAL_COINS", "20"))
+
+DAILY_COINS = int(os.environ.get("DAILY_COINS", "3"))
+REF_COINS = int(os.environ.get("REF_COINS", "5"))
+REF_NEW_COINS = int(os.environ.get("REF_NEW_COINS", "2"))
+AUTO_BACKUP_HOURS = int(os.environ.get("AUTO_BACKUP_HOURS", "24"))
+
+DEFAULT_COIN_PACKS = [
+    {"id": "cp1", "name": "۱۰۰ سکه", "coins": 100, "price": 25000},
+    {"id": "cp2", "name": "۳۰۰ سکه", "coins": 300, "price": 65000},
+    {"id": "cp3", "name": "۱,۰۰۰ سکه", "coins": 1000, "price": 180000},
 ]
-MAX_USERS = 50
+
+DEFAULT_SHOP_PRODUCTS = [
+    {"id": "sp1", "name": "اشتراک ۷ روزه سلف", "coins": 60, "days": 7, "desc": "فعال‌سازی یا تمدید ۷ روز سلف"},
+    {"id": "sp2", "name": "اشتراک ۳۰ روزه سلف", "coins": 180, "days": 30, "desc": "فعال‌سازی یا تمدید ۳۰ روز سلف"},
+    {"id": "sp3", "name": "اشتراک ۹۰ روزه سلف", "coins": 450, "days": 90, "desc": "فعال‌سازی یا تمدید ۹۰ روز سلف"},
+]
+
 HTTP_PORT = int(os.environ.get("PORT", "8080"))
-MINI_APP_URL = os.environ.get("MINI_APP_URL", "")  # بعد از دیپلوی، آدرس ریلوی‌ت + /app رو اینجا بذار
+MINI_APP_URL = os.environ.get("MINI_APP_URL", "").strip()
 MINIAPP_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html")
-# =============================================================
+
+EMBEDDED_MINIAPP_HTML = """<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoltNet MiniApp</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #07090f;
+      --card: rgba(17, 23, 39, 0.88);
+      --border: rgba(56, 189, 248, 0.22);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent2: #a855f7;
+      --ok: #22c55e;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: Vazirmatn, system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; padding: 16px;
+      background: radial-gradient(circle at top right, rgba(168,85,247,0.16), transparent 45%),
+                  radial-gradient(circle at top left, rgba(56,189,248,0.18), transparent 45%),
+                  var(--bg);
+      color: var(--text); min-height: 100vh;
+    }
+    .wrap { max-width: 680px; margin: 0 auto; }
+    .hero {
+      background: var(--card); border: 1px solid var(--border); border-radius: 18px;
+      padding: 16px; margin-bottom: 14px; backdrop-filter: blur(12px);
+    }
+    .hero-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .badge {
+      background: rgba(56,189,248,0.14); color: var(--accent);
+      border: 1px solid rgba(56,189,248,0.35); padding: 4px 10px; border-radius: 999px; font-size: 12px;
+    }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 12px; }
+    .stat {
+      background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(148,163,184,0.15);
+      border-radius: 14px; padding: 12px;
+    }
+    .stat .k { color: var(--muted); font-size: 12px; }
+    .stat .v { font-size: 16px; font-weight: 700; margin-top: 4px; }
+    .tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 12px; }
+    .tab {
+      border: 1px solid var(--border); background: rgba(15,23,42,0.75); color: var(--muted);
+      padding: 8px 14px; border-radius: 12px; cursor: pointer; white-space: nowrap; font-size: 13px;
+    }
+    .tab.active {
+      background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(168,85,247,0.22));
+      color: #fff; border-color: var(--accent);
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 18px;
+      padding: 16px; margin-bottom: 12px; display: none;
+    }
+    .card.active { display: block; }
+    input, textarea, select {
+      width: 100%; background: rgba(2, 6, 23, 0.75); color: var(--text);
+      border: 1px solid rgba(148,163,184,0.25); border-radius: 12px; padding: 10px 12px;
+      margin-top: 6px; margin-bottom: 10px; font-size: 14px;
+    }
+    button {
+      background: linear-gradient(135deg, #0284c7, #7e22ce); color: #fff; border: 0;
+      border-radius: 12px; padding: 10px 14px; cursor: pointer; font-weight: 600; font-size: 13px;
+    }
+    button.sec { background: rgba(30, 41, 59, 0.95); border: 1px solid rgba(148,163,184,0.25); }
+    button.danger { background: rgba(185, 28, 28, 0.85); }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .item {
+      background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(148,163,184,0.15);
+      border-radius: 12px; padding: 10px 12px; margin-top: 8px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .out {
+      background: rgba(2, 6, 23, 0.85); border: 1px solid rgba(56,189,248,0.2);
+      border-radius: 12px; padding: 12px; margin-top: 10px; white-space: pre-wrap; font-size: 13px;
+    }
+    .toast {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      background: #0f172a; border: 1px solid var(--accent); color: #fff;
+      padding: 10px 16px; border-radius: 12px; font-size: 13px; display: none; z-index: 99;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <div class="hero-top">
+        <div>
+          <strong style="font-size:18px;">⚡ VoltNet MiniApp</strong>
+          <div style="color:var(--muted);font-size:12px;" id="uidLabel">شناسه: در حال دریافت...</div>
+        </div>
+        <span class="badge" id="subBadge">نامحدود کاربران</span>
+      </div>
+      <div class="grid">
+        <div class="stat"><div class="k">موجودی سکه</div><div class="v" id="coinsVal">-</div></div>
+        <div class="stat"><div class="k">وضعیت سلف</div><div class="v" id="selfVal">-</div></div>
+        <div class="stat"><div class="k">اشتراک باقی‌مانده</div><div class="v" id="leftVal">-</div></div>
+        <div class="stat"><div class="k">سلف‌های فعال کل</div><div class="v" id="activeVal">-</div></div>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" onclick="openTab('ctrl', this)">🎛 کنترل</button>
+      <button class="tab" onclick="openTab('auto', this)">⚙️ خودکار</button>
+      <button class="tab" onclick="openTab('notes', this)">📝 یادداشت</button>
+      <button class="tab" onclick="openTab('tools', this)">🧰 ابزار</button>
+      <button class="tab" onclick="openTab('game', this)">🎲 بازی</button>
+    </div>
+
+    <div class="card active" id="tab-ctrl">
+      <h3>ساعت کنار فامیلی</h3>
+      <div class="row">
+        <button onclick="setClock(true)">روشن کردن ساعت</button>
+        <button class="sec" onclick="setClock(false)">خاموش کردن ساعت</button>
+        <select id="clockFont" style="width:auto;margin:0;">
+          <option value="1">فونت 1</option><option value="2">فونت 2</option><option value="3">فونت 3</option>
+          <option value="4">فونت 4</option><option value="5">فونت 5</option><option value="6">فونت 6</option>
+          <option value="7">فونت 7</option><option value="8">فونت 8</option><option value="9">فونت 9</option>
+        </select>
+      </div>
+      <h3 style="margin-top:18px;">منشی خودکار (AFK)</h3>
+      <input id="afkText" placeholder="مثلاً: الان خوابم، بعداً جواب می‌دم" />
+      <div class="row">
+        <button onclick="setAfk(true)">روشن کردن AFK</button>
+        <button class="sec" onclick="setAfk(false)">خاموش کردن AFK</button>
+      </div>
+    </div>
+
+    <div class="card" id="tab-auto">
+      <h3>افزودن / ویرایش کار خودکار</h3>
+      <input id="autoName" placeholder="نام کوتاه (مثلاً fish)" />
+      <input id="autoCmd" placeholder="متن یا دستور (مثلاً /fish)" />
+      <input id="autoEvery" type="number" value="600" placeholder="بازه به ثانیه (حداقل ۶۰)" />
+      <input id="autoChat" placeholder="آیدی یا @یوزرنیم گروه/چت" />
+      <button onclick="saveAutoTask()">ذخیره و فعال‌سازی</button>
+      <div id="autoList" style="margin-top:12px;"></div>
+    </div>
+
+    <div class="card" id="tab-notes">
+      <h3>یادداشت‌ها</h3>
+      <input id="noteInput" placeholder="متن یادداشت جدید..." />
+      <button onclick="addNote()">ثبت یادداشت</button>
+      <div id="notesList"></div>
+    </div>
+
+    <div class="card" id="tab-tools">
+      <h3>ابزارهای سریع</h3>
+      <div class="row">
+        <button class="sec" onclick="runSimpleTool('dice')">🎲 تاس</button>
+        <button class="sec" onclick="runSimpleTool('roll')">🎯 شانس ۱-۱۰۰</button>
+        <button class="sec" onclick="runSimpleTool('flip')">🪙 شیر یا خط</button>
+      </div>
+      <input id="toolInput" placeholder="عبارت ریاضی، متن انگلیسی یا تبدیل واحد (مثل 10 km mile)" />
+      <div class="row">
+        <button onclick="runInputTool('calc')">🧮 محاسبه</button>
+        <button class="sec" onclick="runInputTool('font')">🔤 فونت</button>
+        <button class="sec" onclick="runInputTool('unit')">📐 تبدیل واحد</button>
+      </div>
+      <div class="out" id="toolOut">نتیجه اینجا نمایش داده می‌شود.</div>
+    </div>
+
+    <div class="card" id="tab-game">
+      <h3>شانس سریع و جدول</h3>
+      <div class="row">
+        <button onclick="playGame('dice')">🎲 تاس</button>
+        <button class="sec" onclick="playGame('roll')">🎯 شانس</button>
+        <button class="sec" onclick="playGame('flip')">🪙 شیر/خط</button>
+        <button class="sec" onclick="loadLeader()">🏆 جدول</button>
+      </div>
+      <div class="out" id="gameOut">یک بازی را انتخاب کنید.</div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) { tg.ready(); tg.expand(); }
+    const params = new URLSearchParams(location.search);
+    const uid = Number(params.get("uid") || (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) || 0);
+    const userName = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.first_name) || String(uid || "کاربر");
+    document.getElementById("uidLabel").textContent = "شناسه: " + (uid || "نامشخص");
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg; el.style.display = "block";
+      clearTimeout(window._tt);
+      window._tt = setTimeout(() => el.style.display = "none", 2600);
+    }
+
+    function openTab(name, btn) {
+      document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".card").forEach(c => c.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("tab-" + name).classList.add("active");
+    }
+
+    async function refreshStatus() {
+      if (!uid) return;
+      try {
+        const r = await fetch(`/api/miniapp/status?uid=${uid}`);
+        const d = await r.json();
+        document.getElementById("coinsVal").textContent = (d.coins ?? 0).toLocaleString() + " سکه";
+        document.getElementById("selfVal").textContent = d.logged_in ? "🟢 روشن" : "⚪ خاموش";
+        document.getElementById("leftVal").textContent = d.sub_left || "-";
+        document.getElementById("activeVal").textContent = String(d.active_users ?? 0);
+        if (d.clock && d.clock.font) document.getElementById("clockFont").value = String(d.clock.font);
+        if (d.afk_text && !document.getElementById("afkText").value) document.getElementById("afkText").value = d.afk_text;
+        renderAuto(d.tasks || {});
+        renderNotes(d.notes || []);
+      } catch (e) { console.error(e); }
+    }
+
+    function renderAuto(tasks) {
+      const box = document.getElementById("autoList");
+      const keys = Object.keys(tasks);
+      if (!keys.length) { box.innerHTML = "<div style='color:var(--muted)'>کاری ثبت نشده.</div>"; return; }
+      box.innerHTML = keys.map(k => {
+        const t = tasks[k];
+        return `<div class="item">
+          <div><b>${k}</b> → <code>${t.text}</code> (${t.every}s) ${t.enabled ? "🟢" : "⚪"}</div>
+          <div class="row">
+            <button class="sec" onclick="toggleAuto('${k}', ${!t.enabled})">${t.enabled ? "خاموش" : "روشن"}</button>
+            <button class="danger" onclick="delAuto('${k}')">حذف</button>
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    function renderNotes(notes) {
+      const box = document.getElementById("notesList");
+      if (!notes.length) { box.innerHTML = "<div style='color:var(--muted);margin-top:8px;'>یادداشتی نیست.</div>"; return; }
+      box.innerHTML = notes.map((n, i) => `
+        <div class="item">
+          <span>${i + 1}. ${n}</span>
+          <button class="danger" onclick="delNote(${i + 1})">حذف</button>
+        </div>`).join("");
+    }
+
+    async function setClock(enabled) {
+      const font = Number(document.getElementById("clockFont").value || 1);
+      const r = await fetch("/api/clock", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ uid, enabled, font }) });
+      const d = await r.json();
+      toast(d.ok ? "ساعت به‌روزرسانی شد" : (d.error || "خطا"));
+      refreshStatus();
+    }
+
+    async function setAfk(enabled) {
+      const text = document.getElementById("afkText").value;
+      const r = await fetch("/api/afk", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ uid, enabled, text }) });
+      const d = await r.json();
+      toast(d.ok ? "منشی به‌روزرسانی شد" : (d.error || "خطا"));
+      refreshStatus();
+    }
+
+    async function saveAutoTask() {
+      const body = {
+        uid, action: "set",
+        name: document.getElementById("autoName").value,
+        text: document.getElementById("autoCmd").value,
+        every: Number(document.getElementById("autoEvery").value || 600),
+        chat: document.getElementById("autoChat").value,
+        enabled: true
+      };
+      const r = await fetch("/api/miniapp/auto", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) });
+      const d = await r.json();
+      toast(d.ok ? "ذخیره شد" : (d.message || d.error || "خطا"));
+      refreshStatus();
+    }
+
+    async function toggleAuto(name, enabled) {
+      const r = await fetch("/api/miniapp/auto", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ uid, action: "toggle", name, enabled }) });
+      const d = await r.json();
+      toast(d.ok ? "تغییر کرد" : (d.message || d.error || "خطا"));
+      refreshStatus();
+    }
+
+    async function delAuto(name) {
+      const r = await fetch("/api/miniapp/auto", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ uid, action: "del", name }) });
+      const d = await r.json();
+      toast(d.ok ? "حذف شد" : "خطا");
+      refreshStatus();
+    }
+
+    async function addNote() {
+      const payload = document.getElementById("noteInput").value;
+      const r = await fetch("/api/miniapp/tool", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ uid, tool: "note_add", payload }) });
+      const d = await r.json();
+      if (d.ok) { document.getElementById("noteInput").value = ""; renderNotes(d.notes || []); toast("ثبت شد"); }
+      else toast(d.error || "خطا");
+    }
+
+    async function delNote(idx) {
+      const r = await fetch("/api/miniapp/tool", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ uid, tool: "note_del", payload: idx }) });
+      const d = await r.json();
+      if (d.ok) { renderNotes(d.notes || []); toast("حذف شد"); }
+    }
+
+    async function runSimpleTool(tool) {
+      const r = await fetch("/api/miniapp/tool", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ uid, tool }) });
+      const d = await r.json();
+      document.getElementById("toolOut").textContent = d.result || d.error || "خطا";
+    }
+
+    async function runInputTool(tool) {
+      const payload = document.getElementById("toolInput").value;
+      const r = await fetch("/api/miniapp/tool", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ uid, tool, payload }) });
+      const d = await r.json();
+      if (d.variants) document.getElementById("toolOut").textContent = d.variants.join("\n");
+      else document.getElementById("toolOut").textContent = d.result || d.error || "خطا";
+    }
+
+    async function playGame(game) {
+      const r = await fetch("/api/game/play", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ uid, game, name: userName }) });
+      const d = await r.json();
+      document.getElementById("gameOut").textContent = `نتیجه: ${d.val} | ${d.win ? "برد 🎉" : "باخت"}\nبردها: ${d.stats.wins} از ${d.stats.plays}`;
+    }
+
+    async function loadLeader() {
+      const r = await fetch("/api/leaderboard");
+      const d = await r.json();
+      const lines = (d.top || []).map((x, i) => `${i + 1}. ${x.name} — ${x.wins} برد از ${x.plays}`);
+      document.getElementById("gameOut").textContent = lines.length ? lines.join("\n") : "هنوز امتیازی ثبت نشده.";
+    }
+
+    refreshStatus();
+  </script>
+</body>
+</html>
+"""
 
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
 bot = TelegramClient("voltnet_manager", API_ID, API_HASH)
@@ -67,18 +422,27 @@ sessions = {}
 subs = {}
 auto_cfg = {}
 clock_cfg = {}
+extra_cfg = {}
+sys_cfg = {}
 logging_in = set()
+phone_login_state = {}
 pending_pass = {}
-pending_receipt = {}
+pending_coin_receipt = {}
+admin_shop_prompts = {}
+panel_prompts = {}
+file_lock = asyncio.Lock()
 
-phone_login_states = {}    # uid -> {"client", "phone", "phone_code_hash", "code", "msg_id", "bot_client"}
-awaiting_phone_input = {}  # uid -> bot_client
+agents_cfg = {}
+agent_clients = {}
+agent_pending_receipt = {}
+leaderboard = {}
+appkeys = {}
+game_coins = {}
+active_coin_games = {}
 
-agents_cfg = {}          # نمایندگی‌ها: uid -> تنظیمات
-agent_clients = {}       # uid -> نمونهٔ کلاینتِ رباتِ نمایندگی (فقط در حافظه)
-agent_pending_receipt = {}  # uid مشتری -> {"agent": uid نماینده, "plan": شمارهٔ پلن}
-leaderboard = {}         # uid -> {"name","wins","plays"} برای بازی‌های مینی‌اپ
-appkeys = {}             # کلید(رشته) -> uid ، برای ورود از برنامهٔ اندروید
+plus_users = {}
+plus_daily = {}
+plus_ref_done = {}
 
 SESSIONS_FILE = "sessions.json"
 SUBS_FILE = "subs.json"
@@ -87,39 +451,79 @@ CLOCK_FILE = "clock.json"
 AGENTS_FILE = "agents.json"
 LEADER_FILE = "leaderboard.json"
 APPKEYS_FILE = "appkeys.json"
-EXTRA_FILE = "extra.json"   # یادداشت، یادآوری، زمان‌بندی، دستور اختصاصی، خوش‌آمد، آمار
-
-extra_cfg = {}
+EXTRA_FILE = "extra.json"
+SYS_FILE = "sys_cfg.json"
+GAME_COINS_FILE = "game_coins.json"
+PLUS_FILE = "plus_data.json"
 
 
 def get_extra(uid):
+    uid = int(uid)
     return extra_cfg.setdefault(uid, {
-        "notes": [], "reminders": [], "sched": [], "cmds": {},
-        "welcome": {}, "stats": {}, "lang": "fa",
+        "notes": [],
+        "todo": [],
+        "reminders": [],
+        "sched": [],
+        "cmds": {},
+        "snippets": {},
+        "welcome": {},
+        "stats": {},
+        "watch_words": [],
+        "watch_enabled": True,
+        "lang": "fa",
+        "bio_clock": {"enabled": False, "base": ""},
+        "antidel": True,
+        "antispam_pv": False,
+        "autoreply": {},
+        "always_online": False,
+        "auto_seen_pv": True,
+        "pv_lock": False,
+        "pv_warned": [],
+        "pv_allow": [],
+        "night_mode": {
+            "enabled": False,
+            "start": "23:30",
+            "end": "07:30",
+            "message": "من در حال استراحت هستم 🌙 بعداً پیامتو می‌بینم و جواب می‌دم.",
+        },
+        "mention_reply": {
+            "enabled": False,
+            "message": "الان در دسترس نیستم، پیامتو دیدم و بعداً جواب می‌دم.",
+        },
     })
 
 
-# ---------------------------------------------------------------
-#  ذخیره‌سازی ساده روی دیسک (JSON)
-# ---------------------------------------------------------------
-
 def _load(path):
     if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            return {int(k): v for k, v in json.load(f).items()}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+                if isinstance(raw, dict):
+                    return {int(k): v for k, v in raw.items()}
+        except Exception as e:
+            print(f"load error ({path}):", e)
     return {}
 
 
 def _save(path, data):
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump({str(k): v for k, v in data.items()}, f, ensure_ascii=False)
     try:
-        os.chmod(path, 0o600)
-    except Exception:
-        pass
+        tmp_path = path + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump({str(k): v for k, v in data.items()}, f, ensure_ascii=False)
+        os.replace(tmp_path, path)
+        try:
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
+    except Exception as e:
+        print(f"save error ({path}):", e)
 
 
-def save_sessions(): _save(SESSIONS_FILE, sessions)
+async def save_sessions():
+    async with file_lock:
+        _save(SESSIONS_FILE, sessions)
+
+
 def save_subs(): _save(SUBS_FILE, subs)
 def save_auto(): _save(AUTO_FILE, auto_cfg)
 def save_clock(): _save(CLOCK_FILE, clock_cfg)
@@ -128,24 +532,270 @@ def save_agents(): _save(AGENTS_FILE, agents_cfg)
 def save_leaderboard(): _save(LEADER_FILE, leaderboard)
 
 
+def load_plus_data():
+    if os.path.exists(PLUS_FILE):
+        try:
+            with open(PLUS_FILE, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                if isinstance(d.get("users"), dict):
+                    plus_users.clear()
+                    plus_users.update({str(k): v for k, v in d["users"].items()})
+                if isinstance(d.get("daily"), dict):
+                    plus_daily.clear()
+                    plus_daily.update({str(k): v for k, v in d["daily"].items()})
+                if isinstance(d.get("ref_done"), dict):
+                    plus_ref_done.clear()
+                    plus_ref_done.update({str(k): v for k, v in d["ref_done"].items()})
+        except Exception as e:
+            print("plus load error:", e)
+
+
+def save_plus_data():
+    try:
+        tmp = PLUS_FILE + ".tmp"
+        payload = {
+            "users": plus_users,
+            "daily": plus_daily,
+            "ref_done": plus_ref_done,
+        }
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, PLUS_FILE)
+        try:
+            os.chmod(PLUS_FILE, 0o600)
+        except Exception:
+            pass
+    except Exception as e:
+        print("plus save error:", e)
+
+
+def load_sys_cfg():
+    if os.path.exists(SYS_FILE):
+        try:
+            with open(SYS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
+        except Exception as e:
+            print("load sys_cfg error:", e)
+    return {}
+
+
+def save_sys_cfg():
+    try:
+        tmp_path = SYS_FILE + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(sys_cfg, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, SYS_FILE)
+        try:
+            os.chmod(SYS_FILE, 0o600)
+        except Exception:
+            pass
+    except Exception as e:
+        print("save sys_cfg error:", e)
+
+
+def load_game_coins():
+    if os.path.exists(GAME_COINS_FILE):
+        try:
+            with open(GAME_COINS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return {int(k): int(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        except Exception as e:
+            print("load game_coins error:", e)
+    return {}
+
+
+def save_game_coins():
+    try:
+        tmp_path = GAME_COINS_FILE + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump({str(k): int(v) for k, v in game_coins.items()}, f, ensure_ascii=False)
+        os.replace(tmp_path, GAME_COINS_FILE)
+        try:
+            os.chmod(GAME_COINS_FILE, 0o600)
+        except Exception:
+            pass
+    except Exception as e:
+        print("save game_coins error:", e)
+
+
+def get_coin_packs():
+    packs = sys_cfg.get("coin_packs")
+    if not isinstance(packs, list) or not packs:
+        sys_cfg["coin_packs"] = [dict(x) for x in DEFAULT_COIN_PACKS]
+        save_sys_cfg()
+    return sys_cfg["coin_packs"]
+
+
+def get_shop_products():
+    prods = sys_cfg.get("shop_products")
+    if not isinstance(prods, list) or not prods:
+        sys_cfg["shop_products"] = [dict(x) for x in DEFAULT_SHOP_PRODUCTS]
+        save_sys_cfg()
+    return sys_cfg["shop_products"]
+
+
+def get_initial_coins():
+    val = sys_cfg.get("initial_coins")
+    if val is None:
+        return DEFAULT_INITIAL_COINS
+    try:
+        return int(val)
+    except Exception:
+        return DEFAULT_INITIAL_COINS
+
+
+def get_game_group():
+    g = sys_cfg.get("game_group")
+    return int(g) if str(g or "").lstrip("-").isdigit() else None
+
+
+def get_coins(uid):
+    if int(uid) == ADMIN_ID:
+        return 10**12
+    uid = int(uid)
+    if uid not in game_coins:
+        game_coins[uid] = get_initial_coins()
+        save_game_coins()
+    return int(game_coins[uid])
+
+
+def add_coins(uid, delta):
+    if int(uid) == ADMIN_ID:
+        return
+    uid = int(uid)
+    cur = get_coins(uid)
+    game_coins[uid] = max(0, cur + int(delta))
+    save_game_coins()
+
+
+def coins_text(uid):
+    if int(uid) == ADMIN_ID:
+        return "نامحدود"
+    return f"{get_coins(uid):,} سکه"
+
+
+def known_user(uid):
+    uid = int(uid)
+    return (
+        str(uid) in plus_users
+        or uid in game_coins
+        or uid in subs
+        or uid in sessions
+        or uid == ADMIN_ID
+    )
+
+
+def do_transfer(frm, to, amt):
+    if amt < 1:
+        return False, "❌ مقدار باید حداقل ۱ باشه."
+    if frm == to:
+        return False, "❌ نمی‌تونی به خودت بدی."
+    if to == ADMIN_ID:
+        return False, "❌ ادمین سکه نمی‌خواد 😄"
+    if not known_user(to):
+        return False, "❌ این کاربر هنوز تو ربات نیست."
+    if frm != ADMIN_ID and get_coins(frm) < amt:
+        return False, f"❌ سکه‌ات کافی نیست. موجودی: **{coins_text(frm)}**"
+    add_coins(frm, -amt)
+    add_coins(to, amt)
+    return True, ""
+
+
+def get_main_bot_url():
+    uname = (sys_cfg.get("main_bot_username") or MAIN_BOT_USERNAME_ENV or "").strip().lstrip("@")
+    if uname:
+        return f"https://t.me/{uname}"
+    return None
+
+
+def buy_now_button():
+    url = get_main_bot_url()
+    if url:
+        return Button.url("همین حالا خرید کن", url)
+    return None
+
+
+def get_log_channel():
+    ch = sys_cfg.get("log_channel")
+    if ch is not None and ch != "":
+        return ch
+    if LOG_CHANNEL_ENV:
+        return int(LOG_CHANNEL_ENV) if LOG_CHANNEL_ENV.lstrip("-").isdigit() else LOG_CHANNEL_ENV
+    return None
+
+
+async def send_purchase_log(
+    event_type,
+    buyer_id,
+    service_name,
+    amount_label,
+    bot_client=None,
+    is_trial=False,
+):
+    target = get_log_channel()
+    if not target:
+        return
+    src_client = bot_client or bot
+    try:
+        b_ent = await bot.get_entity(int(buyer_id))
+        b_name = ((getattr(b_ent, "first_name", "") or "") + " " + (getattr(b_ent, "last_name", "") or "")).strip() or "-"
+        b_user = f"@{b_ent.username}" if getattr(b_ent, "username", None) else "-"
+    except Exception:
+        b_name, b_user = "-", "-"
+
+    try:
+        me_bot = await src_client.get_me()
+        bot_id = getattr(me_bot, "id", 0)
+        bot_user = f"@{me_bot.username}" if getattr(me_bot, "username", None) else "-"
+        bot_title = getattr(me_bot, "first_name", None) or "ربات"
+    except Exception:
+        bot_id, bot_user, bot_title = 0, "-", "ربات"
+
+    if isinstance(amount_label, (int, float)):
+        amount_str = "۰ تومان (تست رایگان)" if is_trial or amount_label == 0 else f"{int(amount_label):,} تومان"
+    else:
+        amount_str = str(amount_label)
+    now_str = datetime.now(TEHRAN).strftime("%Y-%m-%d %H:%M")
+
+    msg = (
+        f"🧾 **گزارش {event_type}**\n\n"
+        f"👤 **کاربر:** {b_name} ({b_user}) | آیدی: `{buyer_id}`\n"
+        f"📦 **نوع سرویس/محصول:** {service_name}\n"
+        f"💰 **مبلغ / ارزش:** {amount_str}\n"
+        f"🤖 **ربات خرید/تست:** {bot_title} ({bot_user}) | آیدی ربات: `{bot_id}`\n"
+        f"🕒 **زمان:** {now_str}"
+    )
+    try:
+        await bot.send_message(target, msg)
+    except Exception as e:
+        print("log channel send error:", e)
+
+
 def load_appkeys():
-    # کلیدها رشتهٔ تصادفی‌ان، نه عدد — پس از _load عمومی (که کلیدها رو int می‌کنه) استفاده نمی‌کنیم
     if os.path.exists(APPKEYS_FILE):
         try:
             with open(APPKEYS_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return {}
+                data = json.load(f)
+                return {str(k): int(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        except Exception as e:
+            print("load appkeys error:", e)
     return {}
 
 
 def save_appkeys():
-    with open(APPKEYS_FILE, "w", encoding="utf-8") as f:
-        json.dump(appkeys, f, ensure_ascii=False)
     try:
-        os.chmod(APPKEYS_FILE, 0o600)
-    except Exception:
-        pass
+        tmp_path = APPKEYS_FILE + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(appkeys, f, ensure_ascii=False)
+        os.replace(tmp_path, APPKEYS_FILE)
+        try:
+            os.chmod(APPKEYS_FILE, 0o600)
+        except Exception:
+            pass
+    except Exception as e:
+        print("save appkeys error:", e)
 
 
 def new_appkey():
@@ -157,6 +807,7 @@ def get_appkey(uid):
 
 
 def set_appkey(uid, key):
+    uid = int(uid)
     e = get_extra(uid)
     old = e.get("appkey")
     if old and old in appkeys:
@@ -168,6 +819,7 @@ def set_appkey(uid, key):
 
 
 def ensure_appkey(uid):
+    uid = int(uid)
     e = get_extra(uid)
     if not e.get("appkey"):
         set_appkey(uid, new_appkey())
@@ -175,7 +827,6 @@ def ensure_appkey(uid):
 
 
 def app_lookup(key):
-    """برمی‌گردونه (uid, خطا). خطا یکی از این‌هاست: None (سالم)، 'invalid'، 'expired'."""
     uid = appkeys.get(key)
     if uid is None:
         return None, "invalid"
@@ -185,44 +836,100 @@ def app_lookup(key):
 
 
 def is_active_agent(uid):
-    a = agents_cfg.get(uid)
+    a = agents_cfg.get(int(uid))
     return bool(a and a.get("enabled") and a.get("expires", 0) > time.time())
 
 
 def has_sub(uid):
+    uid = int(uid)
     return uid == ADMIN_ID or subs.get(uid, {}).get("expires", 0) > time.time()
 
 
 def add_days(uid, days):
+    uid = int(uid)
     s = subs.setdefault(uid, {})
-    s["expires"] = max(s.get("expires", 0), time.time()) + days * 86400
+    s["expires"] = max(float(s.get("expires", 0) or 0), time.time()) + float(days) * 86400.0
     s["warned"] = False
     save_subs()
 
 
 def left_text(uid):
+    uid = int(uid)
     if uid == ADMIN_ID:
         return "نامحدود (ادمین)"
-    sec = subs.get(uid, {}).get("expires", 0) - time.time()
+    sec = float(subs.get(uid, {}).get("expires", 0) or 0) - time.time()
     if sec <= 0:
         return "تمام شده"
     return f"{int(sec // 86400)} روز و {int(sec % 86400 // 3600)} ساعت"
 
 
-# ---------------------------------------------------------------
-#  ابزارهای مشترک سلف (فونت ساعت، ماشین‌حساب، ...)
-# ---------------------------------------------------------------
+def price_text(p):
+    return f"{int(p):,}"
+
+
+def parse_hhmm(raw):
+    m = re.match(r"^(\d{1,2}):(\d{2})$", (raw or "").strip())
+    if not m:
+        return None
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        return None
+    return f"{hh:02d}:{mm:02d}"
+
+
+def is_in_tehran_window(start_str, end_str, now_dt=None):
+    s_norm = parse_hhmm(start_str) or "23:30"
+    e_norm = parse_hhmm(end_str) or "07:30"
+    now = now_dt or datetime.now(TEHRAN)
+    cur_min = now.hour * 60 + now.minute
+    sh, sm = map(int, s_norm.split(":"))
+    eh, em = map(int, e_norm.split(":"))
+    s_min = sh * 60 + sm
+    e_min = eh * 60 + em
+    if s_min == e_min:
+        return True
+    if s_min < e_min:
+        return s_min <= cur_min < e_min
+    return cur_min >= s_min or cur_min < e_min
+
+
+PLUS_HELP = (
+    "✨ **VoltNet Plus (آفلاین)**\n\n"
+    "`.pass 16` ← ساخت رمز قوی (می‌ره Saved Messages)\n"
+    "`.hash متن` / `.b64 enc|dec متن`\n"
+    "`.countdown 2027-03-21 عنوان` ← شمارش معکوس\n"
+    "`.sd 10 متن` ← پیامی که بعد ۱۰ ثانیه خودش پاک می‌شه\n"
+    "`.todo add|done|del|clear|list` ← لیست کارها\n"
+    "`.pick الف | ب | ج` ← انتخاب تصادفی\n"
+    "`.hack نام` ← انیمیشن شوخی\n"
+    "`.me` ← سکه و اشتراک من"
+)
 
 HELP = (
     "🤖 **راهنمای VoltNet Self**\n\n"
     "`.help` ← همین راهنما\n"
+    "`.plus` ← راهنمای قابلیت‌های VoltNet Plus\n"
     "`.ping` ← سرعت پاسخ\n"
+    "`.watch add کلمه` / `.watch del کلمه` / `.watch list` / `.watch on` / `.watch off` ← شنود کلمه و ارسال گزارش در Saved Messages\n"
+    "`.night set 23:30 07:30 متن` ← تنظیم حالت شب به وقت تهران\n"
+    "`.night on` / `.night off` / `.night status` ← وضعیت و کنترل حالت شب\n"
+    "`.mention on متن` / `.mention off` ← پاسخ خودکار به منشن یا ریپلای در گروه\n"
+    "`.online on` / `.online off` ← آنلاین داشتن همیشگی\n"
+    "`.seen on` / `.seen off` ← سین خودکار پیوی\n"
+    "`.pvlock on` / `.pvlock off` ← قفل پیوی برای همه (اخطار اول، بن در پیام دوم)\n"
+    "`.pvlock allow آیدی` / `.pvlock disallow آیدی` ← مدیریت کاربران استثنا (یا ریپلای در پیوی)\n"
+    "`.pvlock allowlist` / `.pvlock reset آیدی` ← لیست استثنا / پاک کردن اخطار\n"
+    "`.antispam on` / `.antispam off` ← ضداسپم و ضدلینک پیوی (اخطار و بلاک خودکار)\n"
     "`.clock on` / `.clock off` ← ساعت کنار فامیلی (وقت تهران)\n"
     "`.clock font` / `.clock font 5` ← فونت رقم‌های ساعت\n"
+    "`.bio on متن` / `.bio off` ← ساعت زنده در بیو\n"
+    "`.antidel on` / `.antidel off` ← ثبت پیام‌های پاک‌شده و ویرایش‌شده در Saved Messages\n"
+    "`.reply add کلمه پاسخ` / `.reply del کلمه` / `.reply list` ← پاسخ خودکار به کلمه\n"
+    "`.sn add کلید متن` / `.sn کلید` / `.sn list` / `.sn del کلید` ← متن‌های آماده سریع\n"
     "`.afk دلیل` / `.back` ← منشی خودکار در پیوی\n"
     "`.font متن` ← فونت‌های شیک (انگلیسی)\n"
     "`.type متن` ← تایپ شدن حرف‌به‌حرف\n"
-    "`.del 5` ← پاک کردن ۵ پیام آخر خودت\n"
+    "`.del 5` / `.clean 5` ← پاک کردن ۵ پیام آخر خودت\n"
     "`.save` ← ریپلای روی پیام، ذخیره در Saved Messages\n"
     "`.calc 2+2*5` ← ماشین‌حساب\n"
     "`.id` / `.info` ← آیدی و اطلاعات کاربر (ریپلای کن)\n"
@@ -231,22 +938,17 @@ HELP = (
     "`.auto set fish /fish 600` ← تعریف کار (اسم، دستور، هر چند ثانیه)\n"
     "`.auto fish on [@گروه]` / `.auto fish off`\n"
     "`.auto list` / `.auto del fish`\n\n"
-    "🧮 **محاسبه و تبدیل**\n"
+    "🧮 **محاسبه و زمان**\n"
     "`.unit 10 km mile` ← تبدیل واحد (طول/وزن/دما: c f k)\n"
-    "`.ex 100 usd eur` ← تبدیل ارز زنده\n"
-    "`.ex 100 usd toman` ← دلار/یورو/طلا به تومان (منبع آزاد، تقریبی)\n"
     "`.date` ← تاریخ شمسی و میلادی امروز\n"
     "`.time london` ← ساعت جهانی یک شهر\n\n"
     "🧰 **ابزار و سرگرمی**\n"
     "`.qr متن یا لینک` ← ساخت تصویر QR\n"
-    "`.mail new` ← ساخت یه ایمیل موقت\n"
-    "`.mail` / `.mail inbox` ← دیدن پیام‌های رسیده\n"
-    "`.mail read شماره` ← خوندن کامل یه پیام\n"
-    "`.dice` / `.roll 100` / `.flip` ← تاس، شانس، شیر‌یاخط\n"
+    "`.dice` / `.roll 100` / `.flip` ← تاس، شانس، شیر یا خط\n"
     "`.note add متن` / `.note list` / `.note del شماره` ← یادداشت\n"
     "`.remind 10 متن` ← یادآوری بعد از چند دقیقه\n"
     "`.sched 21:30 متن` ← ارسال برنامه‌ریزی‌شدهٔ یک‌بار\n\n"
-    "👮 **مدیریت گروه** (باید ادمین باشی)\n"
+    "👮 **مدیریت گروه** (نیاز به دسترسی ادمین دارد)\n"
     "`.ban` / `.unban` / `.mute` / `.unmute` ← ریپلای روی پیام فرد\n"
     "`.pin` ← ریپلای و سنجاق کردن\n"
     "`.purge 20` ← پاک کردن ۲۰ پیام اخیر گروه\n"
@@ -254,14 +956,11 @@ HELP = (
     "`.stats` ← تعداد پیام‌های ثبت‌شده در این چت\n\n"
     "🔐 **امنیت و بکاپ**\n"
     "`.sessions` ← لیست نشست‌های فعال حساب\n"
-    "`.endsessions` ← بستن همهٔ نشست‌های دیگه\n"
+    "`.endsessions` ← بستن همهٔ نشست‌های دیگر\n"
     "`.backup` ← فرستادن بکاپ تنظیمات به Saved Messages\n\n"
     "🧩 **دستور اختصاصی**\n"
     "`.cmd add سلام متن‌پاسخ` ← ساخت دستور خودت\n"
-    "`.cmd list` / `.cmd del سلام`\n\n"
-    "⚠️ نرخ تومان از یه منبع آزاد و رایگانه، فقط تقریبیه نه رسمی/بانکی.\n"
-    "موارد زیر هم عمداً اضافه نشدن: تاریخ قمری (تقریبیه، دقیق نمی‌شه حسابش کرد)،\n"
-    "اتصال API دلخواه و پلاگین اجرای کد (خطر امنیتی)، خواندن QR (نیاز به کتابخونهٔ ناپایدار داره)."
+    "`.cmd list` / `.cmd del سلام`"
 )
 
 FONTS = [
@@ -308,12 +1007,14 @@ OPS = {
 def safe_eval(node):
     if isinstance(node, ast.Expression):
         return safe_eval(node.body)
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
         return node.value
     if isinstance(node, ast.BinOp) and type(node.op) in OPS:
         left, right = safe_eval(node.left), safe_eval(node.right)
         if isinstance(node.op, ast.Pow) and abs(right) > 100:
             raise ValueError("big")
+        if isinstance(node.op, (ast.Div, ast.Mod)) and right == 0:
+            raise ZeroDivisionError("zero")
         return OPS[type(node.op)](left, right)
     if isinstance(node, ast.UnaryOp) and type(node.op) in OPS:
         return OPS[type(node.op)](safe_eval(node.operand))
@@ -334,17 +1035,10 @@ def make_qr(url):
         return None
 
 
-# ---------------------------------------------------------------
-#  تبدیل تاریخ (میلادی ← شمسی) — با کتابخونهٔ jdatetime (دقیق و تست‌شده)
-# ---------------------------------------------------------------
-
-try:
-    import jdatetime
-except ImportError:
-    jdatetime = None
-
-JALALI_MONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
-                 "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"]
+JALALI_MONTHS = [
+    "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+    "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند",
+]
 
 
 def jalali_str(dt):
@@ -353,10 +1047,6 @@ def jalali_str(dt):
     j = jdatetime.date.fromgregorian(day=dt.day, month=dt.month, year=dt.year)
     return f"{j.day} {JALALI_MONTHS[j.month - 1]} {j.year}"
 
-
-# ---------------------------------------------------------------
-#  ساعت جهانی — چند شهر پرکاربرد
-# ---------------------------------------------------------------
 
 CITY_TZ = {
     "تهران": "Asia/Tehran", "tehran": "Asia/Tehran",
@@ -373,17 +1063,10 @@ CITY_TZ = {
     "دهلی": "Asia/Kolkata", "delhi": "Asia/Kolkata",
 }
 
-
-# ---------------------------------------------------------------
-#  تبدیل واحد — جدول ثابت، بدون نیاز به اینترنت
-# ---------------------------------------------------------------
-
 UNIT_FACTORS = {
-    # طول، نسبت به متر
     "m": 1.0, "متر": 1.0, "km": 1000.0, "کیلومتر": 1000.0, "cm": 0.01, "سانتی متر": 0.01,
     "mm": 0.001, "mile": 1609.344, "مایل": 1609.344, "yard": 0.9144, "foot": 0.3048,
     "ft": 0.3048, "inch": 0.0254,
-    # وزن، نسبت به کیلوگرم
     "kg": 1.0, "کیلوگرم": 1.0, "g": 0.001, "گرم": 0.001, "lb": 0.453592, "پوند": 0.453592,
     "oz": 0.0283495,
 }
@@ -409,48 +1092,80 @@ def convert_unit(value, f, t):
         return celsius + 273.15
     if f not in UNIT_FACTORS or t not in UNIT_FACTORS:
         raise ValueError("unknown unit")
-    same_group = any(f in g and t in g for g in UNIT_GROUPS)
-    if not same_group:
+    if not any(f in g and t in g for g in UNIT_GROUPS):
         raise ValueError("incompatible units")
     return value * UNIT_FACTORS[f] / UNIT_FACTORS[t]
 
 
 CMD_RE = r"^\.(\w+)(?:\s+([\s\S]+))?$"
+SPAM_LINK_RE = re.compile(r"(https?://|t\.me/|@\w{4,})", re.IGNORECASE)
 
-
-# ---------------------------------------------------------------
-#  یک سلف برای یک کاربر
-# ---------------------------------------------------------------
 
 class UserSelf:
     def __init__(self, client, uid):
         self.c = client
-        self.uid = uid
-        self.tasks = auto_cfg.setdefault(uid, {})
+        self.uid = int(uid)
+        self.tasks = auto_cfg.setdefault(self.uid, {})
         self.auto_handles = {}
-        self.clock_cfg = clock_cfg.setdefault(uid, {"enabled": False, "font": 1, "base": ""})
+        self.clock_cfg = clock_cfg.setdefault(self.uid, {"enabled": False, "font": 1, "base": ""})
         self.clock_task = None
+        self.bio_task = None
+        self.online_task = None
         self.afk = None
         self.afk_since = 0
         self.replied = set()
-        self.extra = get_extra(uid)
+        self.night_replied = set()
+        self.mention_replied = set()
+        self.extra = get_extra(self.uid)
+        self.extra.setdefault("pv_warned", [])
+        self.extra.setdefault("pv_allow", [])
+        self.extra.setdefault("snippets", {})
+        self.extra.setdefault("todo", [])
+        self.extra.setdefault("watch_words", [])
+        self.extra.setdefault("watch_enabled", True)
+        self.extra.setdefault("antispam_pv", False)
+        self.extra.setdefault("night_mode", {
+            "enabled": False,
+            "start": "23:30",
+            "end": "07:30",
+            "message": "من در حال استراحت هستم 🌙 بعداً پیامتو می‌بینم و جواب می‌دم.",
+        })
+        self.extra.setdefault("mention_reply", {
+            "enabled": False,
+            "message": "الان در دسترس نیستم، پیامتو دیدم و بعداً جواب می‌دم.",
+        })
+        self.msg_cache = {}
+        self.pv_msg_times = {}
+        self.pv_spam_warned = set()
+
         client.add_event_handler(self.on_cmd, events.NewMessage(outgoing=True, pattern=CMD_RE))
         client.add_event_handler(self.on_incoming, events.NewMessage(incoming=True))
+        client.add_event_handler(self.on_msg_edited, events.MessageEdited(incoming=True))
+        client.add_event_handler(self.on_msg_deleted, events.MessageDeleted)
         client.add_event_handler(self.on_chat_join, events.ChatAction)
         self.misc_task = asyncio.create_task(self.misc_loop())
-        for name, t in self.tasks.items():
+
+        for name, t in list(self.tasks.items()):
             if t.get("enabled") and t.get("chat"):
                 self.start_auto(name)
         if self.clock_cfg.get("enabled"):
             self.start_clock()
+        if self.extra.get("bio_clock", {}).get("enabled"):
+            self.start_bio_clock()
+        if self.extra.get("always_online"):
+            self.start_online()
 
     async def stop(self):
-        if self.clock_task:
-            self.clock_task.cancel()
-        if getattr(self, "misc_task", None):
-            self.misc_task.cancel()
-        for h in self.auto_handles.values():
-            h.cancel()
+        for task in (self.clock_task, self.bio_task, self.online_task, getattr(self, "misc_task", None)):
+            if task and not task.done():
+                task.cancel()
+        self.clock_task = None
+        self.bio_task = None
+        self.online_task = None
+        self.misc_task = None
+        for h in list(self.auto_handles.values()):
+            if h and not h.done():
+                h.cancel()
         self.auto_handles.clear()
         try:
             await self.c.disconnect()
@@ -458,14 +1173,233 @@ class UserSelf:
             pass
 
     async def flash(self, event, text, seconds=3):
-        await event.edit(text)
-        await asyncio.sleep(seconds)
-        await event.delete()
+        try:
+            await event.edit(text)
+            await asyncio.sleep(seconds)
+            await event.delete()
+        except Exception:
+            pass
 
-    # ----- ساعت -----
+    async def watch_cmd(self, event, arg):
+        words = self.extra.setdefault("watch_words", [])
+        if "watch_enabled" not in self.extra:
+            self.extra["watch_enabled"] = True
+
+        parts = (arg or "").strip().split(maxsplit=1)
+        sub = parts[0].lower() if parts else "list"
+        rest = parts[1].strip() if len(parts) > 1 else ""
+
+        if sub == "on":
+            self.extra["watch_enabled"] = True
+            save_extra()
+            await self.flash(event, "👂 شنود کلمات روشن شد.")
+        elif sub == "off":
+            self.extra["watch_enabled"] = False
+            save_extra()
+            await self.flash(event, "🔇 شنود کلمات خاموش شد.")
+        elif sub == "add":
+            if not rest:
+                await self.flash(event, "❌ بنویس: `.watch add کلمه`", 5)
+                return
+            w = rest.lower()
+            if w not in words:
+                words.append(w)
+                save_extra()
+            await self.flash(event, f"✅ کلمه «`{rest}`» به لیست شنود اضافه شد.")
+        elif sub == "del":
+            if not rest:
+                await self.flash(event, "❌ بنویس: `.watch del کلمه`", 5)
+                return
+            w = rest.lower()
+            if w in words:
+                words.remove(w)
+                save_extra()
+                await self.flash(event, f"🗑 کلمه «`{rest}`» حذف شد.")
+            else:
+                await self.flash(event, "❌ این کلمه در لیست نیست.", 4)
+        else:
+            st = "روشن" if self.extra.get("watch_enabled", True) else "خاموش"
+            if not words:
+                await event.edit(f"👂 وضعیت شنود: **{st}**\nهیچ کلمه‌ای ثبت نشده.\nمثال: `.watch add قیمت`")
+            else:
+                await event.edit(
+                    f"👂 وضعیت شنود: **{st}**\n"
+                    "کلمات تحت شنود:\n" + "\n".join(f"• `{w}`" for w in words)
+                )
+
+    async def check_watch_words(self, event, txt, sender):
+        if not txt or not self.extra.get("watch_enabled", True):
+            return
+        words = self.extra.get("watch_words", [])
+        if not words:
+            return
+        sid = getattr(sender, "id", None) or event.sender_id
+        if not sid or int(sid) == self.uid:
+            return
+
+        low = txt.lower()
+        matched = [w for w in words if w and w in low]
+        if not matched:
+            return
+
+        try:
+            chat = await event.get_chat()
+            chat_title = (
+                getattr(chat, "title", None)
+                or ((getattr(chat, "first_name", "") or "") + " " + (getattr(chat, "last_name", "") or "")).strip()
+                or ("پیوی" if event.is_private else "چت")
+            )
+            real_chat_id = utils.get_peer_id(chat) if chat else event.chat_id
+        except Exception:
+            chat_title = "پیوی" if event.is_private else "چت"
+            real_chat_id = event.chat_id
+
+        report = (
+            f"🚨 **شنود کلمه:** `{', '.join(matched)}`\n"
+            f"💬 **چت:** {chat_title}\n"
+            f"🆔 **آیدی چت:** `{real_chat_id}`\n"
+            f"👤 **آیدی کاربر:** `{sid}`\n"
+            f"📝 **متن پیام:**\n{txt[:1000]}"
+        )
+        try:
+            await self.c.send_message("me", report)
+        except Exception as e:
+            print("watch report error:", e)
+
+    def is_night_active_now(self):
+        nm = self.extra.get("night_mode", {})
+        if not nm.get("enabled"):
+            return False
+        return is_in_tehran_window(nm.get("start", "23:30"), nm.get("end", "07:30"))
+
+    async def night_cmd(self, event, arg):
+        nm = self.extra.setdefault("night_mode", {
+            "enabled": False,
+            "start": "23:30",
+            "end": "07:30",
+            "message": "من در حال استراحت هستم 🌙 بعداً پیامتو می‌بینم و جواب می‌دم.",
+        })
+        parts = arg.split()
+        sub = parts[0].lower() if parts else "status"
+        now_tehran = datetime.now(TEHRAN).strftime("%H:%M")
+
+        if sub == "on":
+            nm["enabled"] = True
+            self.night_replied.clear()
+            save_extra()
+            await self.flash(
+                event,
+                f"🌙 حالت شب روشن شد ({nm['start']} تا {nm['end']} به وقت تهران).",
+                5,
+            )
+        elif sub == "off":
+            nm["enabled"] = False
+            self.night_replied.clear()
+            save_extra()
+            await self.flash(event, "☀️ حالت شب خاموش شد.", 5)
+        elif sub == "set":
+            if len(parts) < 3:
+                await self.flash(
+                    event,
+                    "❌ فرمت:\n`.night set 23:30 07:30 در حال استراحت هستم 🌙`",
+                    7,
+                )
+                return
+            s_t = parse_hhmm(parts[1])
+            e_t = parse_hhmm(parts[2])
+            if not s_t or not e_t:
+                await self.flash(event, "❌ ساعت‌ها باید به فرمت `HH:MM` باشند (مثلاً `23:30` و `07:30`).", 6)
+                return
+            nm["start"] = s_t
+            nm["end"] = e_t
+            m_match = re.match(r"^\s*set\s+\S+\s+\S+(?:\s+([\s\S]+))?$", arg, re.IGNORECASE)
+            custom_msg = (m_match.group(1) or "").strip() if m_match else ""
+            if custom_msg:
+                nm["message"] = custom_msg
+            nm["enabled"] = True
+            self.night_replied.clear()
+            save_extra()
+            await self.flash(
+                event,
+                f"🌙 حالت شب تنظیم و فعال شد:\n⏰ بازه: `{s_t}` تا `{e_t}` (وقت تهران)\n💬 پیام: {nm['message']}",
+                7,
+            )
+        else:
+            active_now = "🟢 در حال اجرا" if self.is_night_active_now() else "⚪ خارج از بازه / خاموش"
+            await event.edit(
+                f"🌙 **وضعیت حالت شب (وقت تهران)**\n"
+                f"• وضعیت تنظیم: {'روشن' if nm.get('enabled') else 'خاموش'}\n"
+                f"• وضعیت لحظه‌ای: {active_now}\n"
+                f"• ساعت فعلی تهران: `{now_tehran}`\n"
+                f"• بازه: `{nm.get('start', '23:30')}` تا `{nm.get('end', '07:30')}`\n"
+                f"• پیام پاسخ: {nm.get('message')}\n\n"
+                "دستورات:\n"
+                "`.night set 23:30 07:30 در حال استراحت هستم 🌙`\n"
+                "`.night on` / `.night off`"
+            )
+
+    def start_online(self):
+        if self.online_task and not self.online_task.done():
+            self.online_task.cancel()
+        self.online_task = asyncio.create_task(self.online_loop())
+
+    async def set_always_online(self, enabled):
+        self.extra["always_online"] = bool(enabled)
+        save_extra()
+        if enabled:
+            self.start_online()
+        elif self.online_task and not self.online_task.done():
+            self.online_task.cancel()
+            self.online_task = None
+
+    async def online_loop(self):
+        try:
+            while self.extra.get("always_online"):
+                try:
+                    await self.c(functions.account.UpdateStatusRequest(offline=False))
+                except FloodWaitError as e:
+                    await asyncio.sleep(e.seconds + 5)
+                    continue
+                except Exception as e:
+                    print("always online error:", e)
+                await asyncio.sleep(55)
+        except asyncio.CancelledError:
+            return
+
+    def add_pv_allow(self, target_id):
+        tid = int(target_id)
+        allow = self.extra.setdefault("pv_allow", [])
+        if tid not in allow:
+            allow.append(tid)
+        warned = self.extra.setdefault("pv_warned", [])
+        if tid in warned:
+            warned.remove(tid)
+        save_extra()
+
+    def remove_pv_allow(self, target_id):
+        tid = int(target_id)
+        allow = self.extra.setdefault("pv_allow", [])
+        if tid in allow:
+            allow.remove(tid)
+            save_extra()
+
+    async def resolve_pv_target(self, event, raw_arg):
+        tok = (raw_arg or "").strip()
+        if tok:
+            cleaned = re.sub(r"^(https?://)?t\.me/", "", tok).lstrip("@")
+            if cleaned.lstrip("-").isdigit():
+                return int(cleaned)
+            ent = await self.c.get_entity(cleaned)
+            return utils.get_peer_id(ent)
+        reply = await event.get_reply_message()
+        if reply and reply.sender_id:
+            return int(reply.sender_id)
+        if event.is_private and event.chat_id:
+            return int(event.chat_id)
+        return None
 
     def start_clock(self):
-        if self.clock_task:
+        if self.clock_task and not self.clock_task.done():
             self.clock_task.cancel()
         self.clock_task = asyncio.create_task(self.clock_loop())
 
@@ -479,7 +1413,7 @@ class UserSelf:
     async def clock_disable(self):
         self.clock_cfg["enabled"] = False
         save_clock()
-        if self.clock_task:
+        if self.clock_task and not self.clock_task.done():
             self.clock_task.cancel()
             self.clock_task = None
         try:
@@ -496,45 +1430,103 @@ class UserSelf:
             self.start_clock()
 
     async def clock_loop(self):
-        while self.clock_cfg.get("enabled"):
-            now = datetime.now(TEHRAN)
-            suffix = " 🕒 " + fmt_time(now, self.clock_cfg.get("font", 1))
-            base = self.clock_cfg.get("base", "")[:max(0, 64 - len(suffix))]
-            try:
-                await self.c(functions.account.UpdateProfileRequest(last_name=(base + suffix).strip()))
-            except FloodWaitError as e:
-                await asyncio.sleep(e.seconds + 5)
-                continue
-            except Exception as e:
-                print("clock error:", e)
-                await asyncio.sleep(60)
-                continue
-            await asyncio.sleep(60 - datetime.now(TEHRAN).second + 0.5)
+        try:
+            while self.clock_cfg.get("enabled"):
+                now = datetime.now(TEHRAN)
+                suffix = " 🕒 " + fmt_time(now, self.clock_cfg.get("font", 1))
+                base = self.clock_cfg.get("base", "")[:max(0, 64 - len(suffix))]
+                try:
+                    await self.c(functions.account.UpdateProfileRequest(last_name=(base + suffix).strip()))
+                except FloodWaitError as e:
+                    await asyncio.sleep(e.seconds + 5)
+                    continue
+                except Exception as e:
+                    print("clock error:", e)
+                    await asyncio.sleep(60)
+                    continue
+                await asyncio.sleep(max(1.0, 60 - datetime.now(TEHRAN).second + 0.5))
+        except asyncio.CancelledError:
+            return
 
-    # ----- کارهای خودکار -----
+    def start_bio_clock(self):
+        if self.bio_task and not self.bio_task.done():
+            self.bio_task.cancel()
+        self.bio_task = asyncio.create_task(self.bio_loop())
+
+    async def bio_enable(self, base_text=""):
+        bcfg = self.extra.setdefault("bio_clock", {"enabled": False, "base": ""})
+        if base_text:
+            bcfg["base"] = base_text[:50]
+        elif not bcfg.get("base"):
+            try:
+                full = await self.c(functions.users.GetFullUserRequest("me"))
+                raw_about = getattr(full.full_user, "about", "") or ""
+                bcfg["base"] = re.sub(r"\s*🕒.*$", "", raw_about)[:50]
+            except Exception:
+                bcfg["base"] = ""
+        bcfg["enabled"] = True
+        save_extra()
+        self.start_bio_clock()
+
+    async def bio_disable(self):
+        bcfg = self.extra.setdefault("bio_clock", {"enabled": False, "base": ""})
+        bcfg["enabled"] = False
+        save_extra()
+        if self.bio_task and not self.bio_task.done():
+            self.bio_task.cancel()
+            self.bio_task = None
+        try:
+            await self.c(functions.account.UpdateProfileRequest(about=bcfg.get("base", "")[:70]))
+        except Exception as e:
+            print("bio off error:", e)
+
+    async def bio_loop(self):
+        try:
+            while self.extra.get("bio_clock", {}).get("enabled"):
+                now = datetime.now(TEHRAN)
+                suffix = f" 🕒 {now.strftime('%H:%M')}"
+                base = self.extra.get("bio_clock", {}).get("base", "")[:max(0, 70 - len(suffix))]
+                try:
+                    await self.c(functions.account.UpdateProfileRequest(about=(base + suffix).strip()))
+                except FloodWaitError as e:
+                    await asyncio.sleep(e.seconds + 5)
+                    continue
+                except Exception as e:
+                    print("bio error:", e)
+                    await asyncio.sleep(60)
+                    continue
+                await asyncio.sleep(max(1.0, 60 - datetime.now(TEHRAN).second + 1))
+        except asyncio.CancelledError:
+            return
 
     def start_auto(self, name):
         old = self.auto_handles.pop(name, None)
-        if old:
+        if old and not old.done():
             old.cancel()
         self.auto_handles[name] = asyncio.create_task(self.auto_loop(name))
 
     def stop_auto(self, name):
         h = self.auto_handles.pop(name, None)
-        if h:
+        if h and not h.done():
             h.cancel()
 
     async def auto_loop(self, name):
-        await asyncio.sleep(random.uniform(2, 8))
-        while True:
-            t = self.tasks.get(name)
-            if not t or not t.get("enabled") or not t.get("chat"):
-                return
-            try:
-                await self.c.send_message(t["chat"], t["text"])
-            except Exception as e:
-                print("auto error:", name, e)
-            await asyncio.sleep(t["every"] * random.uniform(0.9, 1.3))
+        try:
+            await asyncio.sleep(random.uniform(2, 8))
+            while True:
+                t = self.tasks.get(name)
+                if not t or not t.get("enabled") or not t.get("chat"):
+                    return
+                try:
+                    await self.c.send_message(t["chat"], t["text"])
+                except FloodWaitError as e:
+                    await asyncio.sleep(e.seconds + 2)
+                    continue
+                except Exception as e:
+                    print("auto error:", name, e)
+                await asyncio.sleep(max(60, int(t.get("every", 600))) * random.uniform(0.95, 1.15))
+        except asyncio.CancelledError:
+            return
 
     async def auto_cmd(self, event, arg):
         parts = arg.split()
@@ -565,9 +1557,6 @@ class UserSelf:
             name = parts[1].lower()
             every = max(60, int(parts[-1]))
             text = " ".join(parts[2:-1])
-            if name not in self.tasks and len(self.tasks) >= 10:
-                await self.flash(event, "❌ حداکثر ۱۰ کار می‌تونی تعریف کنی")
-                return
             old = self.tasks.get(name, {})
             self.tasks[name] = {"text": text, "every": every, "chat": old.get("chat"), "enabled": False}
             save_auto()
@@ -597,7 +1586,13 @@ class UserSelf:
                     chat_id = utils.get_peer_id(ent)
                     title = getattr(ent, "title", None) or getattr(ent, "first_name", None) or target
                 except Exception:
-                    await self.flash(event, "❌ این گروه رو پیدا نکردم. باید عضوش باشی.", 6)
+                    await self.flash(
+                        event,
+                        "❌ این گروه رو پیدا نکردم.\n"
+                        "باید عضوش باشی. یوزرنیم گروه یا آیدی عددی‌اش را بنویس، "
+                        "یا `.auto " + name + " on` را داخل خود گروه بزن.",
+                        8,
+                    )
                     return
             t["chat"] = chat_id
             t["enabled"] = True
@@ -610,22 +1605,317 @@ class UserSelf:
             self.stop_auto(name)
             await self.flash(event, f"⚪ `{name}` خاموش شد")
         else:
-            await self.flash(event, usage, 5)
+            await self.flash(event, usage, 8)
 
-    # ----- دستورها -----
+    async def sn_cmd(self, event, arg):
+        sn_map = self.extra.setdefault("snippets", {})
+        parts = arg.split(maxsplit=2)
+        if not parts or parts[0].lower() == "list":
+            if not sn_map:
+                await self.flash(event, "متن آماده‌ای ثبت نشده.\nمثال: `.sn add کارت شماره کارت من ...`", 6)
+            else:
+                await event.edit("📌 **متن‌های آماده**\n" + "\n".join(f"• `{k}`" for k in sn_map))
+            return
+        sub = parts[0].lower()
+        if sub == "add" and len(parts) == 3:
+            key = parts[1].lower()
+            sn_map[key] = parts[2]
+            save_extra()
+            await self.flash(event, f"✅ متن آماده `{key}` ذخیره شد.")
+        elif sub == "del" and len(parts) >= 2:
+            sn_map.pop(parts[1].lower(), None)
+            save_extra()
+            await self.flash(event, "🗑 متن آماده حذف شد.")
+        else:
+            key = parts[0].lower()
+            val = sn_map.get(key)
+            if val:
+                await event.edit(val)
+            else:
+                await self.flash(event, f"❌ کلید `{key}` پیدا نشد.", 4)
+
+    async def c_pass(self, event, arg):
+        n = min(max(int(arg) if arg.isdigit() else 16, 8), 64)
+        alphabet = string.ascii_letters + string.digits + "!@#$%^&*-_"
+        pw = "".join(secrets.choice(alphabet) for _ in range(n))
+        await self.c.send_message("me", f"🔑 رمز {n} کاراکتری:\n`{pw}`")
+        await self.flash(event, "🔑 رمز ساخته شد و به Saved Messages رفت", 4)
+
+    async def c_hash(self, event, arg):
+        if not arg:
+            await self.flash(event, "بنویس: `.hash متن`", 4)
+            return
+        b = arg.encode()
+        await event.edit(
+            f"#️⃣ **MD5:** `{hashlib.md5(b).hexdigest()}`\n"
+            f"**SHA256:** `{hashlib.sha256(b).hexdigest()}`"
+        )
+
+    async def c_b64(self, event, arg):
+        parts = arg.split(maxsplit=1)
+        if len(parts) != 2 or parts[0].lower() not in ("enc", "dec"):
+            await self.flash(event, "بنویس: `.b64 enc متن` یا `.b64 dec کد`", 5)
+            return
+        try:
+            if parts[0].lower() == "enc":
+                out = base64.b64encode(parts[1].encode()).decode()
+            else:
+                out = base64.b64decode(parts[1].encode()).decode("utf-8", "replace")
+            await event.edit(f"`{out}`")
+        except Exception:
+            await event.edit("❌ ورودی معتبر نیست.")
+
+    async def c_countdown(self, event, arg):
+        m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})\s*(.*)$", arg or "")
+        if not m:
+            await self.flash(event, "بنویس: `.countdown 2027-03-21 عنوان` (تاریخ میلادی)", 6)
+            return
+        try:
+            d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            await self.flash(event, "❌ تاریخ نامعتبره", 4)
+            return
+        days = (d - datetime.now(TEHRAN).date()).days
+        title = m.group(4).strip() or d.isoformat()
+        if days > 0:
+            await event.edit(f"⏳ تا **{title}**: `{days}` روز مونده")
+        elif days == 0:
+            await event.edit(f"🎉 **{title}** امروزه!")
+        else:
+            await event.edit(f"⌛ **{title}** `{-days}` روز پیش بود")
+
+    async def c_sd(self, event, arg):
+        parts = arg.split(maxsplit=1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            await self.flash(event, "بنویس: `.sd 10 متن` (بعد از ۱۰ ثانیه پاک می‌شه)", 5)
+            return
+        secs = min(max(int(parts[0]), 1), 3600)
+        await event.edit(parts[1])
+
+        async def _kill():
+            await asyncio.sleep(secs)
+            try:
+                await event.delete()
+            except Exception:
+                pass
+
+        asyncio.create_task(_kill())
+
+    async def c_hack(self, event, arg):
+        name = arg or "هدف"
+        steps = [
+            f"💻 اتصال به {name} ...",
+            "🔍 اسکن پورت‌ها ... 20%",
+            "🔓 شکستن رمز ... 55%",
+            "📡 دریافت اطلاعات ... 85%",
+            "✅ تکمیل ... 100%",
+        ]
+        for s in steps:
+            await event.edit(s)
+            await asyncio.sleep(0.9)
+        await event.edit("😄 شوخی بود! هیچ اتفاقی نیفتاد.")
+
+    async def c_todo(self, event, arg):
+        todo = self.extra.setdefault("todo", [])
+        parts = arg.split(maxsplit=1)
+        sub = parts[0].lower() if parts else "list"
+        rest = parts[1] if len(parts) > 1 else ""
+        if sub == "add" and rest:
+            todo.append({"t": rest, "d": False})
+            save_extra()
+            await self.flash(event, "✅ به لیست کارها اضافه شد", 3)
+            return
+        if sub in ("done", "del") and rest.isdigit():
+            i = int(rest) - 1
+            if 0 <= i < len(todo):
+                if sub == "done":
+                    todo[i]["d"] = True
+                else:
+                    todo.pop(i)
+                save_extra()
+                await self.flash(event, "✅ انجام شد", 3)
+            else:
+                await self.flash(event, "❌ شماره نامعتبره", 3)
+            return
+        if sub == "clear":
+            self.extra["todo"] = [x for x in todo if not x["d"]]
+            save_extra()
+            await self.flash(event, "🧹 کارهای انجام‌شده پاک شد", 3)
+            return
+        if not todo:
+            await event.edit("لیست کارهات خالیه.\n`.todo add متن`")
+            return
+        lines = [f"{'✅' if x['d'] else '⬜️'} {i + 1}. {x['t']}" for i, x in enumerate(todo)]
+        await event.edit(
+            "📋 **لیست کارها**\n" + "\n".join(lines) +
+            "\n\n`.todo add متن` | `.todo done 2` | `.todo del 2` | `.todo clear`"
+        )
+
+    async def c_pick(self, event, arg):
+        items = [x.strip() for x in (arg.split("|") if "|" in arg else arg.split()) if x.strip()]
+        if len(items) < 2:
+            await self.flash(event, "بنویس: `.pick پیتزا | کباب | ساندویچ`", 5)
+            return
+        await event.edit(f"🎯 انتخاب من: **{random.choice(items)}**")
+
+    async def c_me(self, event, arg):
+        await event.edit(
+            f"🪪 **حساب من**\n🪙 سکه: **{coins_text(self.uid)}**\n⏳ اشتراک: **{left_text(self.uid)}**"
+        )
 
     async def on_cmd(self, event):
         cmd = event.pattern_match.group(1).lower()
         arg = (event.pattern_match.group(2) or "").strip()
 
-        if cmd == "help":
-            await event.edit(HELP)
+        plus_handlers = {
+            "pass": self.c_pass,
+            "hash": self.c_hash,
+            "b64": self.c_b64,
+            "countdown": self.c_countdown,
+            "sd": self.c_sd,
+            "hack": self.c_hack,
+            "todo": self.c_todo,
+            "pick": self.c_pick,
+            "me": self.c_me,
+        }
+        if cmd in plus_handlers:
+            try:
+                await plus_handlers[cmd](event, arg)
+            except Exception as e:
+                print("plus cmd error:", cmd, e)
+                try:
+                    await event.edit(f"❌ نشد: {e}")
+                except Exception:
+                    pass
+            return
 
+        if cmd == "plus":
+            await event.edit(PLUS_HELP)
+        elif cmd == "help":
+            await event.edit(HELP)
         elif cmd == "ping":
             start = time.time()
             await event.edit("🏓 ...")
             await event.edit(f"🏓 پینگ: `{int((time.time() - start) * 1000)}` ms")
-
+        elif cmd == "watch":
+            await self.watch_cmd(event, arg)
+        elif cmd == "night":
+            await self.night_cmd(event, arg)
+        elif cmd == "mention":
+            mr = self.extra.setdefault("mention_reply", {
+                "enabled": False,
+                "message": "الان در دسترس نیستم، پیامتو دیدم و بعداً جواب می‌دم.",
+            })
+            parts = arg.split(maxsplit=1)
+            sub = parts[0].lower() if parts else ""
+            if sub == "on":
+                mr["enabled"] = True
+                if len(parts) > 1 and parts[1].strip():
+                    mr["message"] = parts[1].strip()
+                self.mention_replied.clear()
+                save_extra()
+                await self.flash(event, f"🔔 پاسخ خودکار به منشن/ریپلای روشن شد:\n{mr['message']}", 5)
+            elif sub == "off":
+                mr["enabled"] = False
+                save_extra()
+                await self.flash(event, "⚪ پاسخ خودکار به منشن/ریپلای خاموش شد.", 4)
+            else:
+                await self.flash(event, "بنویس: `.mention on متن دلخواه` یا `.mention off`", 5)
+        elif cmd == "online":
+            low = arg.lower()
+            if low == "on":
+                await self.set_always_online(True)
+                await self.flash(event, "✅ آنلاین همیشگی روشن شد")
+            elif low == "off":
+                await self.set_always_online(False)
+                await self.flash(event, "⚪ آنلاین همیشگی خاموش شد")
+            else:
+                st = "روشن" if self.extra.get("always_online") else "خاموش"
+                await self.flash(event, f"وضعیت فعلی: {st}\nبنویس: `.online on` یا `.online off`", 5)
+        elif cmd == "seen":
+            low = arg.lower()
+            if low == "on":
+                self.extra["auto_seen_pv"] = True
+                save_extra()
+                await self.flash(event, "✅ سین خودکار پیوی روشن شد")
+            elif low == "off":
+                self.extra["auto_seen_pv"] = False
+                save_extra()
+                await self.flash(event, "⚪ سین خودکار پیوی خاموش شد")
+            else:
+                st = "روشن" if self.extra.get("auto_seen_pv", True) else "خاموش"
+                await self.flash(event, f"سین خودکار پیوی: {st}\nبنویس: `.seen on` یا `.seen off`", 5)
+        elif cmd == "antispam":
+            low = arg.lower()
+            if low == "on":
+                self.extra["antispam_pv"] = True
+                save_extra()
+                await self.flash(event, "🛡 ضداسپم و ضدلینک پیوی روشن شد")
+            elif low == "off":
+                self.extra["antispam_pv"] = False
+                save_extra()
+                await self.flash(event, "⚪ ضداسپم پیوی خاموش شد")
+            else:
+                st = "روشن" if self.extra.get("antispam_pv") else "خاموش"
+                await self.flash(event, f"ضداسپم پیوی: {st}\nبنویس: `.antispam on` یا `.antispam off`", 5)
+        elif cmd == "sn":
+            await self.sn_cmd(event, arg)
+        elif cmd == "pvlock":
+            parts = arg.split(maxsplit=1)
+            sub = parts[0].lower() if parts else ""
+            rest = parts[1] if len(parts) > 1 else ""
+            if sub == "on":
+                self.extra["pv_lock"] = True
+                save_extra()
+                await self.flash(event, "🔒 قفل پیوی برای همه روشن شد (اخطار اول، بن در پیام دوم)")
+            elif sub == "off":
+                self.extra["pv_lock"] = False
+                save_extra()
+                await self.flash(event, "🔓 قفل پیوی خاموش شد")
+            elif sub == "allow":
+                try:
+                    tid = await self.resolve_pv_target(event, rest)
+                except Exception:
+                    tid = None
+                if not tid:
+                    await self.flash(event, "❌ آیدی، یوزرنیم بده یا در پیوی فرد ریپلای کن: `.pvlock allow آیدی`", 6)
+                    return
+                self.add_pv_allow(tid)
+                await self.flash(event, f"✅ کاربر `{tid}` به لیست استثنا اضافه شد")
+            elif sub == "disallow":
+                try:
+                    tid = await self.resolve_pv_target(event, rest)
+                except Exception:
+                    tid = None
+                if not tid:
+                    await self.flash(event, "❌ آیدی، یوزرنیم بده یا در پیوی فرد ریپلای کن: `.pvlock disallow آیدی`", 6)
+                    return
+                self.remove_pv_allow(tid)
+                await self.flash(event, f"🗑 کاربر `{tid}` از لیست استثنا حذف شد")
+            elif sub == "allowlist":
+                allow = self.extra.get("pv_allow", [])
+                if not allow:
+                    await event.edit("لیست استثنای قفل پیوی خالی است.")
+                else:
+                    await event.edit("🛡 **لیست استثنای قفل پیوی**\n" + "\n".join(f"• `{x}`" for x in allow))
+            elif sub == "reset" and rest.strip().lstrip("-").isdigit():
+                tid = int(rest.strip())
+                warned = self.extra.setdefault("pv_warned", [])
+                if tid in warned:
+                    warned.remove(tid)
+                    save_extra()
+                self.pv_spam_warned.discard(tid)
+                await self.flash(event, f"✅ اخطار کاربر `{tid}` پاک شد")
+            else:
+                st = "روشن" if self.extra.get("pv_lock") else "خاموش"
+                await self.flash(
+                    event,
+                    f"قفل پیوی: {st}\n"
+                    "`.pvlock on` / `.pvlock off`\n"
+                    "`.pvlock allow آیدی` / `.pvlock disallow آیدی`\n"
+                    "`.pvlock allowlist` / `.pvlock reset آیدی`",
+                    7,
+                )
         elif cmd == "clock":
             a = arg.split()
             if a and a[0] == "on":
@@ -644,26 +1934,61 @@ class UserSelf:
                     await event.edit("🔤 **فونت‌های ساعت**\n" + "\n".join(lines) + "\n\nانتخاب: `.clock font 5`")
             else:
                 await self.flash(event, "بنویس: `.clock on` ، `.clock off` ، `.clock font`", 5)
-
+        elif cmd == "bio":
+            a = arg.split(maxsplit=1)
+            if a and a[0] == "on":
+                await self.bio_enable(a[1] if len(a) > 1 else "")
+                await self.flash(event, "✅ ساعت زنده در بیو روشن شد")
+            elif a and a[0] == "off":
+                await self.bio_disable()
+                await self.flash(event, "✅ ساعت بیو خاموش شد")
+            else:
+                await self.flash(event, "بنویس: `.bio on متن دلخواه` یا `.bio off`", 5)
+        elif cmd == "antidel":
+            if arg.lower() == "on":
+                self.extra["antidel"] = True
+                save_extra()
+                await self.flash(event, "✅ ثبت پیام‌های پاک‌شده و ویرایش‌شده روشن شد")
+            elif arg.lower() == "off":
+                self.extra["antidel"] = False
+                save_extra()
+                await self.flash(event, "⚪ ثبت پیام‌های پاک‌شده و ویرایش‌شده خاموش شد")
+            else:
+                st = "روشن" if self.extra.get("antidel", True) else "خاموش"
+                await self.flash(event, f"وضعیت فعلی: {st}\nبنویس: `.antidel on` یا `.antidel off`", 5)
+        elif cmd == "reply":
+            a = arg.split(maxsplit=2)
+            ar_map = self.extra.setdefault("autoreply", {})
+            if a and a[0] == "add" and len(a) == 3:
+                ar_map[a[1].lower()] = a[2]
+                save_extra()
+                await self.flash(event, f"✅ پاسخ خودکار برای «{a[1]}» ثبت شد")
+            elif a and a[0] == "del" and len(a) >= 2:
+                ar_map.pop(a[1].lower(), None)
+                save_extra()
+                await self.flash(event, "🗑 حذف شد")
+            elif a and a[0] == "list":
+                if not ar_map:
+                    await event.edit("پاسخ خودکار کلمه‌ای ثبت نشده.")
+                else:
+                    await event.edit("💬 **پاسخ‌های خودکار کلمه‌ای**\n" + "\n".join(f"• `{k}` ← {v}" for k, v in ar_map.items()))
+            else:
+                await self.flash(event, "بنویس: `.reply add کلمه پاسخ`، `.reply del کلمه` یا `.reply list`", 6)
         elif cmd == "auto":
             await self.auto_cmd(event, arg)
-
         elif cmd == "afk":
             self.afk = arg or "الان در دسترس نیستم"
             self.afk_since = time.time()
             self.replied = set()
             await self.flash(event, "😴 منشی روشن شد")
-
         elif cmd == "back":
             self.afk = None
             await self.flash(event, "👋 منشی خاموش شد")
-
         elif cmd == "font":
             if not arg:
                 await self.flash(event, "بنویس: `.font hello`")
                 return
             await event.edit("\n".join(make_font(arg, u, l) for u, l in FONTS))
-
         elif cmd == "type":
             if not arg:
                 await self.flash(event, "بنویس: `.type سلام دنیا`")
@@ -678,12 +2003,14 @@ class UserSelf:
                     pass
                 await asyncio.sleep(0.4)
             await event.edit(out)
-
-        elif cmd == "del":
+        elif cmd in ("del", "clean"):
             n = min(int(arg) if arg.isdigit() else 1, 100)
-            msgs = await self.c.get_messages(event.chat_id, limit=n + 1, from_user="me")
-            await self.c.delete_messages(event.chat_id, msgs)
-
+            try:
+                msgs = await self.c.get_messages(event.chat_id, limit=n + 1, from_user="me")
+                if msgs:
+                    await self.c.delete_messages(event.chat_id, msgs)
+            except Exception as e:
+                await event.edit(f"❌ نشد: {e}")
         elif cmd == "save":
             reply = await event.get_reply_message()
             if not reply:
@@ -691,56 +2018,58 @@ class UserSelf:
                 return
             await reply.forward_to("me")
             await self.flash(event, "✅ ذخیره شد")
-
         elif cmd == "calc":
             try:
                 result = safe_eval(ast.parse(arg, mode="eval"))
                 await event.edit(f"🧮 `{arg}` = `{result}`")
             except Exception:
                 await event.edit("❌ عبارت درست نیست. مثال: `.calc 2+2*5`")
-
         elif cmd == "id":
             text = f"🆔 چت: `{event.chat_id}`"
             reply = await event.get_reply_message()
             if reply and reply.sender_id:
                 text += f"\n👤 کاربر: `{reply.sender_id}`"
             await event.edit(text)
-
         elif cmd == "info":
             reply = await event.get_reply_message()
             if not reply:
                 await self.flash(event, "روی پیام یک نفر ریپلای کن و `.info` بزن")
                 return
             user = await reply.get_sender()
+            if not user:
+                await event.edit("❌ اطلاعات کاربر در دسترس نیست.")
+                return
             name = ((getattr(user, "first_name", "") or "") + " " + (getattr(user, "last_name", "") or "")).strip()
             username = getattr(user, "username", None)
             await event.edit(
                 f"👤 **اطلاعات کاربر**\nنام: {name or '-'}\n"
-                f"یوزرنیم: {('@' + username) if username else '-'}\nآیدی: `{user.id}`")
-
+                f"یوزرنیم: {('@' + username) if username else '-'}\nآیدی: `{user.id}`"
+            )
         elif cmd == "tts":
             if not arg:
                 await self.flash(event, "بنویس: `.tts سلام دنیا`")
                 return
             if not gTTS:
-                await event.edit("❌ ماژول gTTS نصب نیست. `pip install gTTS` رو روی سرور بزن.")
+                await event.edit("❌ ماژول gTTS نصب نیست.")
                 return
             await event.edit("🎙 در حال ساخت پیام صوتی…")
             ogg_path = None
-            mp3_path = None
+            mp3_path = f"tts_{self.uid}_{int(time.time())}.mp3"
             try:
-                mp3_path = f"tts_{self.uid}_{int(time.time())}.mp3"
                 await asyncio.to_thread(lambda: gTTS(text=arg[:500], lang="fa").save(mp3_path))
                 ogg_path = mp3_path.replace(".mp3", ".ogg")
                 proc = await asyncio.create_subprocess_exec(
                     "ffmpeg", "-y", "-i", mp3_path, "-c:a", "libopus", ogg_path,
-                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                )
                 await proc.wait()
                 send_path = ogg_path if proc.returncode == 0 and os.path.exists(ogg_path) else mp3_path
                 reply = await event.get_reply_message()
                 await self.c.send_file(
-                    event.chat_id, send_path, voice_note=(send_path == ogg_path),
-                    reply_to=reply.id if reply else None)
+                    event.chat_id, send_path,
+                    voice_note=(send_path == ogg_path),
+                    reply_to=reply.id if reply else None,
+                )
                 await event.delete()
             except Exception as e:
                 print("tts error:", e)
@@ -752,7 +2081,6 @@ class UserSelf:
                             os.remove(p)
                         except Exception:
                             pass
-
         elif cmd == "unit":
             try:
                 v, f, t = arg.split()
@@ -760,99 +2088,68 @@ class UserSelf:
                 await event.edit(f"📐 `{v} {f}` = `{round(res, 4)} {t}`")
             except Exception:
                 await event.edit("❌ مثال درست: `.unit 10 km mile` یا `.unit 36 c f`")
-
-        elif cmd == "ex":
-            parts = arg.split()
-            if len(parts) != 3:
-                await event.edit("❌ مثال: `.ex 100 usd eur`\nبرای تومان: `.ex 100 usd toman`")
-                return
-            amount, frm, to = parts[0], parts[1].upper(), parts[2].upper()
-            if to in ("TOMAN", "TMN", "IRR", "RIAL", "تومان"):
-                await self._ex_toman(event, amount, frm)
-                return
-            if not aiohttp:
-                await event.edit("❌ ماژول aiohttp نصب نیست.")
-                return
-            try:
-                async with aiohttp.ClientSession() as s:
-                    async with s.get(f"https://api.frankfurter.app/latest?amount={float(amount)}&from={frm}&to={to}",
-                                      timeout=aiohttp.ClientTimeout(total=10)) as r:
-                        if r.status != 200:
-                            raise ValueError("bad status")
-                        data = await r.json()
-                res = data["rates"][to]
-                await event.edit(f"💱 `{amount} {frm}` = `{round(res, 2)} {to}`")
-            except Exception:
-                await event.edit("❌ نرخ پیدا نشد. کد ارز رو چک کن (مثل USD, EUR, GBP).")
-
         elif cmd == "date":
             now = datetime.now(TEHRAN)
             await event.edit(f"📅 شمسی: **{jalali_str(now)}**\n📅 میلادی: {now.strftime('%Y-%m-%d')}")
-
         elif cmd == "time":
             if not arg:
                 await self.flash(event, "بنویس: `.time tehran` یا `.time london`")
                 return
             tz_name = CITY_TZ.get(arg.strip().lower()) or CITY_TZ.get(arg.strip())
             if not tz_name:
-                await event.edit("❌ این شهر رو ندارم. مثلاً: تهران، لندن، دبی، توکیو، نیویورک، مسکو، پاریس")
+                await event.edit("❌ این شهر رو ندارم.")
                 return
             now = datetime.now(ZoneInfo(tz_name))
             await event.edit(f"🌍 ساعت {arg}: **{now.strftime('%H:%M:%S')}** ({now.strftime('%Y-%m-%d')})")
-
         elif cmd == "qr":
             if not arg:
                 await self.flash(event, "بنویس: `.qr https://example.com`")
                 return
             img = make_qr(arg)
+            if not img:
+                await event.edit("❌ ساخت QR امکان‌پذیر نیست.")
+                return
             await self.c.send_file(event.chat_id, img, reply_to=event.id)
             await event.delete()
-
-        elif cmd == "mail":
-            await self.mail_cmd(event, arg)
-
         elif cmd == "dice":
             await event.edit(f"🎲 عدد تاس: **{random.randint(1, 6)}**")
-
         elif cmd == "roll":
             n = int(arg) if arg.isdigit() and 1 <= int(arg) <= 1000 else 100
             await event.edit(f"🎯 عدد شانس (۱ تا {n}): **{random.randint(1, n)}**")
-
         elif cmd == "flip":
             await event.edit(f"🪙 {random.choice(['شیر', 'خط'])}")
-
         elif cmd == "note":
             a = arg.split(maxsplit=1)
-            sub = a[0] if a else "list"
+            sub = a[0].lower() if a else "list"
             if sub == "add" and len(a) > 1:
-                self.extra["notes"].append(a[1])
+                self.extra.setdefault("notes", []).append(a[1])
                 save_extra()
                 await self.flash(event, "✅ یادداشت ذخیره شد")
             elif sub == "del" and len(a) > 1 and a[1].isdigit():
                 idx = int(a[1]) - 1
-                if 0 <= idx < len(self.extra["notes"]):
-                    self.extra["notes"].pop(idx)
+                notes = self.extra.setdefault("notes", [])
+                if 0 <= idx < len(notes):
+                    notes.pop(idx)
                     save_extra()
                     await self.flash(event, "🗑 حذف شد")
                 else:
                     await self.flash(event, "❌ شماره نامعتبره")
             else:
-                if not self.extra["notes"]:
-                    await event.edit("یادداشتی نداری.\n`.note add متن` / `.note del شماره`")
+                notes = self.extra.get("notes", [])
+                if not notes:
+                    await event.edit("یادداشتی نداری.")
                 else:
-                    lines = [f"{i + 1}. {n}" for i, n in enumerate(self.extra["notes"])]
+                    lines = [f"{i + 1}. {n}" for i, n in enumerate(notes)]
                     await event.edit("📝 **یادداشت‌ها**\n" + "\n".join(lines))
-
         elif cmd == "remind":
             parts = arg.split(maxsplit=1)
             if len(parts) != 2 or not parts[0].isdigit():
-                await self.flash(event, "بنویس: `.remind 10 یادت باشه فلان کار`  (عدد = دقیقه دیگر)")
+                await self.flash(event, "بنویس: `.remind 10 یادت باشه`")
                 return
             due = time.time() + int(parts[0]) * 60
-            self.extra["reminders"].append({"due": due, "text": parts[1], "chat": event.chat_id})
+            self.extra.setdefault("reminders", []).append({"due": due, "text": parts[1], "chat": event.chat_id})
             save_extra()
             await self.flash(event, f"⏰ باشه، {parts[0]} دقیقه دیگه یادت می‌ندازم")
-
         elif cmd == "sched":
             m = re.match(r"^(\d{1,2}):(\d{2})\s+([\s\S]+)$", arg)
             if not m:
@@ -863,10 +2160,9 @@ class UserSelf:
             target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
             if target <= now:
                 target += timedelta(days=1)
-            self.extra["sched"].append({"due": target.timestamp(), "text": text, "chat": event.chat_id})
+            self.extra.setdefault("sched", []).append({"due": target.timestamp(), "text": text, "chat": event.chat_id})
             save_extra()
             await self.flash(event, f"🗓 ارسال برنامه‌ریزی شد برای {hh:02d}:{mm:02d}")
-
         elif cmd in ("ban", "unban", "mute", "unmute"):
             reply = await event.get_reply_message()
             if not reply or not reply.sender_id:
@@ -882,11 +2178,10 @@ class UserSelf:
                 else:
                     await self.c.edit_permissions(event.chat_id, reply.sender_id, send_messages=True)
                 await self.flash(event, "✅ انجام شد")
-            except ChatAdminRequiredError:
+            except (AdminRequiredError, ChatAdminRequiredError):
                 await event.edit("❌ تو این گروه ادمین نیستی")
             except Exception as e:
                 await event.edit(f"❌ نشد: {e}")
-
         elif cmd == "pin":
             reply = await event.get_reply_message()
             if not reply:
@@ -895,233 +2190,308 @@ class UserSelf:
             try:
                 await self.c.pin_message(event.chat_id, reply.id, notify=False)
                 await self.flash(event, "📌 سنجاق شد")
-            except ChatAdminRequiredError:
+            except (AdminRequiredError, ChatAdminRequiredError):
                 await event.edit("❌ تو این گروه ادمین نیستی")
-
+            except Exception as e:
+                await event.edit(f"❌ نشد: {e}")
         elif cmd == "purge":
             n = min(int(arg) if arg.isdigit() else 10, 200)
             try:
                 msgs = await self.c.get_messages(event.chat_id, limit=n + 1)
-                await self.c.delete_messages(event.chat_id, msgs)
+                if msgs:
+                    await self.c.delete_messages(event.chat_id, msgs)
             except Exception as e:
                 await event.edit(f"❌ نشد: {e}")
-
         elif cmd == "welcome":
             a = arg.split(maxsplit=1)
-            chat_key = str(event.chat_id)
-            if a and a[0] == "off":
-                self.extra["welcome"].pop(chat_key, None)
+            chat_key = str(utils.get_peer_id(event.chat) if event.chat else event.chat_id)
+            if a and a[0].lower() == "off":
+                self.extra.setdefault("welcome", {}).pop(chat_key, None)
                 save_extra()
                 await self.flash(event, "⚪ خوش‌آمد خاموش شد")
-            elif a and a[0] == "on" and len(a) > 1:
-                self.extra["welcome"][chat_key] = a[1]
+            elif a and a[0].lower() == "on" and len(a) > 1:
+                self.extra.setdefault("welcome", {})[chat_key] = a[1]
                 save_extra()
                 await self.flash(event, "✅ پیام خوش‌آمد تنظیم شد")
             else:
                 await self.flash(event, "بنویس: `.welcome on متن خوش‌آمد` یا `.welcome off`", 6)
-
         elif cmd == "stats":
-            chat_key = str(event.chat_id)
-            n = self.extra["stats"].get(chat_key, 0)
+            chat_key = str(utils.get_peer_id(event.chat) if event.chat else event.chat_id)
+            n = self.extra.get("stats", {}).get(chat_key, 0)
             await event.edit(f"📊 تعداد پیام‌های ثبت‌شده در این چت: **{n}**")
-
         elif cmd == "sessions":
-            try:
-                auths = await self.c(functions.account.GetAuthorizationsRequest())
-                lines = ["🔐 **نشست‌های فعال**"]
-                for a in auths.authorizations:
-                    cur = " (همین)" if a.current else ""
-                    lines.append(f"- {a.device_model} / {a.platform}{cur}")
-                await event.edit("\n".join(lines))
-            except Exception as e:
-                await event.edit(f"❌ نشد: {e}")
-
+            await event.edit(await self.get_sessions_text())
         elif cmd == "endsessions":
             try:
                 await self.c(functions.auth.ResetAuthorizationsRequest())
                 await event.edit("✅ همهٔ نشست‌های دیگه بسته شدن")
             except Exception as e:
                 await event.edit(f"❌ نشد: {e}")
-
         elif cmd == "backup":
-            data = {"clock": self.clock_cfg, "auto": self.tasks, "extra": self.extra}
-            buf = io.BytesIO(json.dumps(data, ensure_ascii=False, indent=2).encode())
-            buf.name = "voltnet_backup.json"
-            await self.c.send_file("me", buf)
+            await self.send_backup_to_saved()
             await self.flash(event, "✅ بکاپ به پیام‌های ذخیره‌شده فرستاده شد")
-
         elif cmd == "cmd":
             a = arg.split(maxsplit=2)
-            if a and a[0] == "add" and len(a) == 3:
-                self.extra["cmds"][a[1].lower()] = a[2]
+            if a and a[0].lower() == "add" and len(a) == 3:
+                self.extra.setdefault("cmds", {})[a[1].lower()] = a[2]
                 save_extra()
                 await self.flash(event, f"✅ دستور `.{a[1]}` ساخته شد")
-            elif a and a[0] == "del" and len(a) >= 2:
-                self.extra["cmds"].pop(a[1].lower(), None)
+            elif a and a[0].lower() == "del" and len(a) >= 2:
+                self.extra.setdefault("cmds", {}).pop(a[1].lower(), None)
                 save_extra()
                 await self.flash(event, "🗑 حذف شد")
-            elif a and a[0] == "list":
-                if not self.extra["cmds"]:
-                    await event.edit("دستور اختصاصی نداری.\n`.cmd add اسم متن‌پاسخ`")
+            elif a and a[0].lower() == "list":
+                if not self.extra.get("cmds"):
+                    await event.edit("دستور اختصاصی نداری.")
                 else:
                     await event.edit("🧩 **دستورهای اختصاصی**\n" + "\n".join(f"`.{k}`" for k in self.extra["cmds"]))
             else:
                 await self.flash(event, "بنویس: `.cmd add نام متن`، `.cmd del نام`، `.cmd list`", 6)
-
         elif cmd in self.extra.get("cmds", {}):
             await event.edit(self.extra["cmds"][cmd])
 
-    async def _ex_toman(self, event, amount, frm):
-        if not aiohttp:
-            await event.edit("❌ ماژول aiohttp نصب نیست.")
-            return
-        if frm not in ("USD", "EUR", "GOLD", "GOLD18"):
-            await event.edit("❌ فعلاً فقط `USD`، `EUR` و `GOLD` (طلای ۱۸ عیار، گرمی) به تومان پشتیبانی می‌شه.")
-            return
-        wanted = {
-            "USD": ["usd_irr_free", "usd_irr", "price_dollar_rl", "usd"],
-            "EUR": ["eur_irr_free", "eur_irr", "price_eur", "eur"],
-            "GOLD": ["gold_18k_irr", "geram18", "gold18"],
-            "GOLD18": ["gold_18k_irr", "geram18", "gold18"],
-        }[frm]
+    async def get_sessions_text(self):
         try:
-            async with aiohttp.ClientSession() as s:
-                async with s.get("https://iran-market.github.io/data/popular.json",
-                                  timeout=aiohttp.ClientTimeout(total=10)) as r:
-                    if r.status != 200:
-                        raise ValueError("bad status")
-                    data = await r.json()
-            rows = data.get("data", data if isinstance(data, list) else [])
-            price = None
-            for row in rows:
-                sym = str(row.get("symbol", "")).lower()
-                if sym in wanted or any(w in sym for w in wanted):
-                    for key in ("price", "p", "value"):
-                        if key in row:
-                            price = row[key]
-                            break
-                    if price is not None:
-                        break
-            if price is None:
-                raise ValueError("symbol not found")
-            total = float(amount) * float(price)
-            await event.edit(f"💱 `{amount} {frm}` ≈ `{int(total):,}` تومان\n"
-                              f"(منبع: بازار آزاد، فقط تقریبیه و لحظه‌به‌لحظه تغییر می‌کنه)")
+            auths = await self.c(functions.account.GetAuthorizationsRequest())
+            lines = ["🔐 **نشست‌های فعال**"]
+            for a in auths.authorizations:
+                cur = " (همین)" if a.current else ""
+                lines.append(f"- {a.device_model} / {a.platform}{cur}")
+            return "\n".join(lines)
         except Exception as e:
-            print("ex_toman error:", e)
-            await event.edit("❌ نرخ تومان الان در دسترس نیست. این یه منبع رایگان جامعه‌محوره و گاهی قطع می‌شه.")
+            return f"❌ نشد: {e}"
 
-    # ----- ایمیل موقت (1secmail، رایگان و بدون نیاز به کلید) -----
-
-    MAIL_DOMAINS = ["1secmail.com", "1secmail.org", "1secmail.net"]
-
-    async def mail_cmd(self, event, arg):
-        if not aiohttp:
-            await event.edit("❌ ماژول aiohttp نصب نیست.")
-            return
-        a = arg.split()
-        sub = a[0] if a else "inbox"
-        box = self.extra.get("tempmail")
-
-        if sub == "new":
-            login = "u" + "".join(random.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(10))
-            domain = random.choice(self.MAIL_DOMAINS)
-            self.extra["tempmail"] = {"login": login, "domain": domain}
-            save_extra()
-            await event.edit(f"📧 ایمیل موقتت ساخته شد:\n`{login}@{domain}`\n\n"
-                              f"برای دیدن پیام‌ها: `.mail` یا `.mail inbox`")
-            return
-
-        if not box:
-            await self.flash(event, "اول بساز: `.mail new`", 6)
-            return
-
-        login, domain = box["login"], box["domain"]
-
-        if sub == "read" and len(a) > 1 and a[1].isdigit():
-            try:
-                async with aiohttp.ClientSession() as s:
-                    url = (f"https://www.1secmail.com/api/v1/?action=readMessage"
-                           f"&login={login}&domain={domain}&id={a[1]}")
-                    async with s.get(url, timeout=aiohttp.ClientTimeout(total=10)) as r:
-                        msg = await r.json()
-                if not msg or "error" in msg:
-                    raise ValueError("not found")
-                body = (msg.get("textBody") or msg.get("body") or "(بدون متن)")[:1500]
-                await event.edit(f"✉️ **از:** {msg.get('from','-')}\n"
-                                  f"**موضوع:** {msg.get('subject','-')}\n\n{body}")
-            except Exception:
-                await event.edit("❌ این پیام پیدا نشد.")
-            return
-
-        # inbox / پیش‌فرض
-        try:
-            async with aiohttp.ClientSession() as s:
-                url = f"https://www.1secmail.com/api/v1/?action=getMessages&login={login}&domain={domain}"
-                async with s.get(url, timeout=aiohttp.ClientTimeout(total=10)) as r:
-                    messages = await r.json()
-            if not messages:
-                await event.edit(f"📭 صندوق `{login}@{domain}` خالیه.\n(هر چند ثانیه دوباره `.mail` بزن)")
-                return
-            lines = [f"📬 **صندوق** `{login}@{domain}`"]
-            for m in messages[:10]:
-                lines.append(f"`{m['id']}` از {m.get('from','-')} — {m.get('subject','-')}")
-            lines.append("\nبرای خوندن کامل: `.mail read شماره`")
-            await event.edit("\n".join(lines))
-        except Exception:
-            await event.edit("❌ سرویس ایمیل موقت الان در دسترس نیست.")
+    async def send_backup_to_saved(self):
+        data = {"clock": self.clock_cfg, "auto": self.tasks, "extra": self.extra}
+        buf = io.BytesIO(json.dumps(data, ensure_ascii=False, indent=2).encode())
+        buf.name = "voltnet_backup.json"
+        await self.c.send_file("me", buf)
 
     async def misc_loop(self):
         tick = 0
-        while True:
-            await asyncio.sleep(20)
-            tick += 1
-            if tick % 6 == 0:
-                save_extra()
-            now = time.time()
-            changed = False
-            for key in ("reminders", "sched"):
-                due_items = [x for x in self.extra.get(key, []) if x["due"] <= now]
-                if not due_items:
-                    continue
-                for item in due_items:
-                    try:
-                        prefix = "⏰ یادآوری: " if key == "reminders" else ""
-                        await self.c.send_message(item["chat"], prefix + item["text"])
-                    except Exception as e:
-                        print("misc_loop send error:", e)
-                    self.extra[key].remove(item)
-                changed = True
-            if changed:
-                save_extra()
+        try:
+            while True:
+                await asyncio.sleep(20)
+                tick += 1
+                if tick % 6 == 0:
+                    save_extra()
+                if not self.is_night_active_now():
+                    self.night_replied.clear()
+                now = time.time()
+                any_changed = False
+                for key in ("reminders", "sched"):
+                    items = self.extra.get(key, [])
+                    remaining = []
+                    list_changed = False
+                    for item in items:
+                        if float(item.get("due", 0)) <= now:
+                            try:
+                                prefix = "⏰ یادآوری: " if key == "reminders" else ""
+                                await self.c.send_message(item["chat"], prefix + item["text"])
+                            except Exception as e:
+                                print("misc_loop send error:", e)
+                            list_changed = True
+                            any_changed = True
+                        else:
+                            remaining.append(item)
+                    if list_changed:
+                        self.extra[key] = remaining
+                if any_changed:
+                    save_extra()
+        except asyncio.CancelledError:
+            return
 
     async def on_chat_join(self, event):
-        chat_key = str(event.chat_id)
+        peer_id = utils.get_peer_id(event.chat) if getattr(event, "chat", None) else event.chat_id
+        chat_key = str(peer_id)
         text = self.extra.get("welcome", {}).get(chat_key)
-        if not text or not event.user_joined and not event.user_added:
+        if not text or not (event.user_joined or event.user_added):
             return
         try:
-            await self.c.send_message(event.chat_id, text)
+            await self.c.send_message(peer_id, text)
         except Exception as e:
             print("welcome error:", e)
 
+    async def on_msg_edited(self, event):
+        if not self.extra.get("antidel", True):
+            return
+        key = (event.chat_id, event.id)
+        old = self.msg_cache.get(key)
+        new_txt = event.raw_text or ""
+        if old and old.get("text") and old.get("text") != new_txt:
+            try:
+                await self.c.send_message(
+                    "me",
+                    f"✏️ **ویرایش پیام**\nچت: `{event.chat_id}` | فرستنده: `{old.get('sender_id')}`\n"
+                    f"قبل: {old['text'][:500]}\nبعد: {new_txt[:500]}",
+                )
+            except Exception:
+                pass
+        self.msg_cache[key] = {"sender_id": event.sender_id, "text": new_txt}
+
+    async def on_msg_deleted(self, event):
+        if not self.extra.get("antidel", True):
+            return
+        chat_id = event.chat_id
+        for mid in getattr(event, "deleted_ids", []) or []:
+            cached = self.msg_cache.pop((chat_id, mid), None)
+            if cached and cached.get("text"):
+                try:
+                    await self.c.send_message(
+                        "me",
+                        f"🗑 **پیام پاک‌شده**\nچت: `{chat_id}` | فرستنده: `{cached.get('sender_id')}`\n"
+                        f"متن: {cached['text'][:800]}",
+                    )
+                except Exception:
+                    pass
+
     async def on_incoming(self, event):
-        chat_key = str(event.chat_id)
+        peer_id = utils.get_peer_id(event.chat) if getattr(event, "chat", None) else event.chat_id
+        chat_key = str(peer_id)
         stats = self.extra.setdefault("stats", {})
         stats[chat_key] = stats.get(chat_key, 0) + 1
 
+        txt = (event.raw_text or "").strip()
+        if txt and self.extra.get("antidel", True):
+            key = (event.chat_id, event.id)
+            self.msg_cache[key] = {"sender_id": event.sender_id, "text": txt}
+            if len(self.msg_cache) > 2000:
+                oldest = list(self.msg_cache.keys())[:500]
+                for k in oldest:
+                    self.msg_cache.pop(k, None)
+
+        sender = None
+        if event.sender_id:
+            try:
+                sender = await event.get_sender()
+            except Exception:
+                sender = None
+
+        await self.check_watch_words(event, txt, sender)
+
+        if event.is_private and self.extra.get("auto_seen_pv", True):
+            if sender and not getattr(sender, "bot", False) and sender.id != 777000:
+                try:
+                    await self.c.send_read_acknowledge(event.chat_id, max_id=event.id)
+                except Exception as e:
+                    print("auto_seen_pv error:", e)
+
+        if event.is_private and self.extra.get("pv_lock"):
+            sid = sender.id if sender else event.sender_id
+            allowed = set(self.extra.get("pv_allow", [])) | {self.uid, ADMIN_ID, 777000}
+            if sid and int(sid) not in allowed:
+                warned = self.extra.setdefault("pv_warned", [])
+                if int(sid) not in warned:
+                    warned.append(int(sid))
+                    save_extra()
+                    try:
+                        await event.reply(
+                            "⚠️ **اخطار:** ارسال پیام در پیوی قفل است.\n"
+                            "این اولین و آخرین اخطار است؛ در صورت ارسال پیام دوباره، بلاک خواهید شد."
+                        )
+                    except Exception:
+                        pass
+                    return
+                try:
+                    await self.c(functions.contacts.BlockRequest(id=int(sid)))
+                    try:
+                        await self.c.send_message(
+                            "me",
+                            f"🚫 کاربر `{sid}` به‌دلیل پیام مجدد در پیوی بلاک شد.",
+                        )
+                    except Exception:
+                        pass
+                except Exception as e:
+                    print("pv_lock block error:", e)
+                return
+
+        if event.is_private and self.extra.get("antispam_pv"):
+            sid = sender.id if sender else event.sender_id
+            allowed = set(self.extra.get("pv_allow", [])) | {self.uid, ADMIN_ID, 777000}
+            if sid and int(sid) not in allowed and not getattr(sender, "bot", False):
+                now_ts = time.time()
+                hist = self.pv_msg_times.setdefault(int(sid), [])
+                hist.append(now_ts)
+                hist[:] = [t for t in hist if now_ts - t <= 8.0]
+                is_flood = len(hist) >= 4
+                has_link = bool(txt and SPAM_LINK_RE.search(txt))
+                if is_flood or has_link:
+                    if int(sid) not in self.pv_spam_warned:
+                        self.pv_spam_warned.add(int(sid))
+                        try:
+                            await event.reply(
+                                "🛡 **ضداسپم:** ارسال لینک/تبلیغ یا پیام رگباری در پیوی ممنوع است.\n"
+                                "در صورت تکرار، بلاک خواهید شد."
+                            )
+                        except Exception:
+                            pass
+                        return
+                    try:
+                        await self.c(functions.contacts.BlockRequest(id=int(sid)))
+                        await self.c.send_message("me", f"🛡 اسپمر `{sid}` در پیوی بلاک شد.")
+                    except Exception as e:
+                        print("antispam block error:", e)
+                    return
+
+        if event.is_private and self.is_night_active_now():
+            if sender and not getattr(sender, "bot", False) and sender.id != 777000:
+                if sender.id not in self.night_replied:
+                    self.night_replied.add(sender.id)
+                    nm = self.extra.get("night_mode", {})
+                    msg_txt = nm.get("message") or "من در حال استراحت هستم 🌙"
+                    try:
+                        await event.reply(
+                            f"🌙 {msg_txt}\n"
+                            f"⏰ بازه حالت شب: `{nm.get('start', '23:30')}` تا `{nm.get('end', '07:30')}` (وقت تهران)"
+                        )
+                    except Exception:
+                        pass
+                    return
+
+        if not event.is_private and self.extra.get("mention_reply", {}).get("enabled") and txt:
+            try:
+                me = await self.c.get_me()
+                my_uname = (getattr(me, "username", None) or "").lower()
+                my_fname = (getattr(me, "first_name", None) or "").strip()
+                is_mentioned = bool(my_uname and f"@{my_uname}" in txt.lower()) or bool(
+                    my_fname and len(my_fname) >= 2 and my_fname in txt
+                )
+                is_reply_to_me = False
+                if event.is_reply:
+                    rep = await event.get_reply_message()
+                    if rep and rep.sender_id == self.uid:
+                        is_reply_to_me = True
+                if (is_mentioned or is_reply_to_me) and event.sender_id and int(event.sender_id) != self.uid:
+                    key_m = (event.chat_id, int(event.sender_id))
+                    if key_m not in self.mention_replied:
+                        self.mention_replied.add(key_m)
+                        await event.reply(self.extra["mention_reply"].get("message") or "در دسترس نیستم.")
+            except Exception:
+                pass
+
+        ar_map = self.extra.get("autoreply", {})
+        if txt and ar_map:
+            low = txt.lower()
+            for kw, ans in ar_map.items():
+                if kw in low:
+                    try:
+                        await event.reply(ans)
+                    except Exception:
+                        pass
+                    break
+
         if not self.afk or not event.is_private:
             return
-        sender = await event.get_sender()
         if not sender or getattr(sender, "bot", False) or sender.id == 777000:
             return
         if sender.id in self.replied:
             return
         self.replied.add(sender.id)
         mins = int((time.time() - self.afk_since) / 60)
-        await event.reply(f"سلام 👋\nالان آنلاین نیستم.\n📌 {self.afk}\n⏱ {mins} دقیقه است که نیستم.")
-
-    # ----- خلاصهٔ وضعیت، برای مینی‌اپ -----
+        await event.reply(
+            f"سلام 👋\nالان آنلاین نیستم.\n📌 {self.afk}\n"
+            f"⏱ {mins} دقیقه است که نیستم. بعداً جواب می‌دم."
+        )
 
     async def status_dict(self):
         me = await self.c.get_me()
@@ -1131,18 +2501,31 @@ class UserSelf:
             "last_name": me.last_name or "",
             "username": me.username,
             "phone": me.phone,
+            "coins": get_coins(self.uid),
             "clock": self.clock_cfg,
+            "bio_clock": self.extra.get("bio_clock", {"enabled": False}),
+            "antidel": self.extra.get("antidel", True),
+            "antispam_pv": bool(self.extra.get("antispam_pv")),
+            "night_mode": self.extra.get("night_mode", {}),
+            "always_online": bool(self.extra.get("always_online")),
+            "auto_seen_pv": bool(self.extra.get("auto_seen_pv", True)),
+            "pv_lock": bool(self.extra.get("pv_lock")),
+            "pv_allow": self.extra.get("pv_allow", []),
+            "watch_enabled": bool(self.extra.get("watch_enabled", True)),
+            "watch_words": self.extra.get("watch_words", []),
             "afk": bool(self.afk),
             "afk_text": self.afk or "",
             "tasks": self.tasks,
         }
 
 
-# ---------------------------------------------------------------
-#  راه‌اندازی سلف‌های ذخیره‌شده
-# ---------------------------------------------------------------
-
 async def start_user(uid, string_session):
+    uid = int(uid)
+    if uid in selves:
+        try:
+            await selves.pop(uid).stop()
+        except Exception:
+            pass
     client = TelegramClient(StringSession(string_session), API_ID, API_HASH)
     await client.connect()
     if not await client.is_user_authorized():
@@ -1157,48 +2540,763 @@ async def load_all():
         if not has_sub(uid):
             continue
         try:
-            if not await start_user(uid, s):
+            ok = await start_user(uid, s)
+            if not ok:
                 sessions.pop(uid, None)
+                print("نشست نامعتبر حذف شد:", uid)
         except Exception as e:
             print("خطا در بالا آوردن", uid, e)
-        await asyncio.sleep(1)
-    save_sessions()
-    print(f"✅ {len(selves)} سلف فعال شد")
+        await asyncio.sleep(0.5)
+    await save_sessions()
+    print(f"✅ {len(selves)} سلف فعال شد (بدون محدودیت کاربر)")
 
-
-# ---------------------------------------------------------------
-#  ربات مدیر: فروش، لاگین، پنل ساعت
-# ---------------------------------------------------------------
 
 START_TEXT = (
     "⚡️ **VoltNet Self**\n\n"
-    "سلف حرفه‌ای تلگرام با ساعت کنار اسم، پاسخ خودکار، کارهای خودکار و ابزارهای بیشتر.\n\n"
-    "🔐 **قبل از شروع بدون:**\n"
-    "• ورود با شماره تلفن و کد ورود (کیبورد شیشه‌ای امن) انجام می‌شه.\n"
-    "• هر موقع خواستی /logout بزن تا کامل حذف بشه.\n"
-    "• پیشنهاد: رمز دومرحله‌ای (2FA) داشته باش."
+    "سلف حرفه‌ای تلگرام؛ هم با دستور نقطه‌دار (`.help` / `.plus`)، هم با **دکمه‌های شیشه‌ای** و هم با **مینی‌اپ** کنترل کن.\n"
+    "♾ **ظرفیت کاربران:** نامحدود\n\n"
+    "🪙 **سیستم سکه و فروشگاه:**\n"
+    "• ابتدا بسته سکه بخر (یا هدیهٔ روزانه `/daily`، دعوت `/ref` و بازی در گروه ببر).\n"
+    "• سپس با سکه‌هایت از فروشگاه، اشتراک سلف یا محصولات دیگر را فعال کن.\n\n"
+    "🔐 **نکات امنیتی:**\n"
+    "• ورود با شماره تلفن و کیبورد شیشه‌ای انجام می‌شه و با `/logout` کامل حذف می‌شه."
 )
+
+CLOCK_TEXT = (
+    "⏰ **ساعت کنار اسم**\n"
+    "فقط «فامیلی» حسابت عوض می‌شه، هر دقیقه، به وقت تهران.\n"
+    "یه فونت انتخاب کن 👇"
+)
+
+
+def resolve_miniapp_url(uid=None):
+    if MINI_APP_URL:
+        sep = "&" if "?" in MINI_APP_URL else "?"
+        return MINI_APP_URL + (f"{sep}uid={uid}" if uid else "")
+    return None
 
 
 def main_buttons(uid=None):
     rows = []
-    if MINI_APP_URL:
-        link = MINI_APP_URL + (f"?uid={uid}" if uid else "")
-        rows.append([Button.url("📱 مینی‌اپ VoltNet", link)])
+    app_link = resolve_miniapp_url(uid)
+    if app_link:
+        rows.append([Button.url("📱 مینی‌اپ VoltNet", app_link)])
     rows += [
-        [Button.inline("🚀 ساخت سلف", b"login")],
-        [Button.inline("💳 خرید اشتراک", b"buy"), Button.inline("📊 وضعیت من", b"status")],
-        [Button.inline("⏰ ساعت کنار اسم", b"ckp")],
+        [Button.inline("🎛 پنل کنترل سلف (دکمه‌ای)", b"pnl:home")],
+        [Button.inline("🚀 ساخت سلف", b"login"), Button.inline("🗑 حذف سلف", b"logout")],
+        [Button.inline("🪙 خرید سکه", b"buycoins"), Button.inline("🛒 فروشگاه (خرید با سکه)", b"cshop")],
+        [Button.inline("📊 موجودی و وضعیت من", b"status"), Button.inline("⏰ ساعت کنار اسم", b"ckp")],
+        [Button.inline("🔑 کلید اندروید", b"appkey")],
     ]
     if TRIAL_DAYS > 0:
-        rows.insert(2, [Button.inline(f"🎁 تست رایگان {TRIAL_DAYS} روزه", b"trial")])
-    rows.append([Button.inline("🗑 حذف سلف من", b"logout")])
+        rows.insert(4, [Button.inline(f"🎁 تست رایگان {TRIAL_DAYS} روزه", b"trial")])
+
+    btn_buy = buy_now_button()
+    if btn_buy:
+        rows.append([btn_buy])
+
+    if uid == ADMIN_ID:
+        rows.append([Button.inline("⚙️ مدیریت سکه و فروشگاه", b"sadm:home")])
+        rows.append([Button.inline("👥 کاربران", b"adm_users"), Button.inline("🧑‍💼 نماینده‌ها", b"adm_agents")])
+        rows.append([Button.inline("📦 بکاپ کامل", b"adm_backup")])
+    elif uid in agents_cfg:
+        rows.append([Button.inline("🧑‍💼 وضعیت نمایندگی من", b"agent_status")])
+
     return rows
 
 
-@bot.on(events.NewMessage(pattern=r"^/start$", func=lambda e: e.is_private))
+def admin_shop_home_buttons():
+    return [
+        [Button.inline("🪙 مدیریت بسته‌های خرید سکه", b"sadm:packs")],
+        [Button.inline("🛒 مدیریت محصولات فروشگاه (با سکه)", b"sadm:prods")],
+        [Button.inline(f"🎁 سکه هدیه اولیه کاربران ({get_initial_coins()})", b"sadm:initcoins")],
+        [Button.inline("🏠 منوی اصلی", b"pnl:main")],
+    ]
+
+
+def admin_packs_buttons():
+    rows = [[Button.inline("➕ افزودن بسته سکه جدید", b"sadm:pack_add")]]
+    for idx, p in enumerate(get_coin_packs()):
+        rows.append([
+            Button.inline(f"✏️ {p['name']} ({price_text(p['price'])} ت)", f"sadm:pack_edit:{idx}".encode()),
+            Button.inline("🗑", f"sadm:pack_del:{idx}".encode()),
+        ])
+    rows.append([Button.inline("🔙 بازگشت به مدیریت فروشگاه", b"sadm:home")])
+    return rows
+
+
+def admin_prods_buttons():
+    rows = [[Button.inline("➕ افزودن محصول جدید", b"sadm:prod_add")]]
+    for idx, p in enumerate(get_shop_products()):
+        tag = f"{p['days']} روز" if p.get("days", 0) > 0 else "محصول سفارشی"
+        rows.append([
+            Button.inline(f"✏️ {p['name']} ({p['coins']:,} سکه | {tag})", f"sadm:prod_edit:{idx}".encode()),
+            Button.inline("🗑", f"sadm:prod_del:{idx}".encode()),
+        ])
+    rows.append([Button.inline("🔙 بازگشت به مدیریت فروشگاه", b"sadm:home")])
+    return rows
+
+
+@bot.on(events.NewMessage(pattern=r"^/shopadmin$", func=lambda e: e.is_private))
+async def on_shopadmin_cmd(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    await event.respond(
+        "⚙️ **مدیریت سکه، قیمت‌ها و محصولات فروشگاه**\n"
+        "از اینجا می‌تونی قیمت بسته‌های سکه، ارزش سکه و محصولات فروشگاه را تغییر بدی یا محصول جدید اضافه کنی:",
+        buttons=admin_shop_home_buttons(),
+    )
+
+
+@bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id == ADMIN_ID and e.sender_id in admin_shop_prompts))
+async def on_admin_shop_input(event):
+    raw = (event.raw_text or "").strip()
+    if not raw or raw.startswith("/"):
+        return
+    st = admin_shop_prompts.pop(ADMIN_ID, None)
+    if not st:
+        return
+    mode = st["mode"]
+
+    if mode == "initcoins":
+        if not raw.isdigit():
+            await event.respond("❌ فقط عدد صحیح وارد کن (مثلاً `20`).", buttons=admin_shop_home_buttons())
+            return
+        sys_cfg["initial_coins"] = int(raw)
+        save_sys_cfg()
+        await event.respond(f"✅ سکه اولیه کاربران جدید روی **{int(raw):,} سکه** تنظیم شد.", buttons=admin_shop_home_buttons())
+
+    elif mode == "pack_add":
+        parts = [x.strip() for x in raw.split("|")]
+        if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            await event.respond(
+                "❌ فرمت درست نیست.\nمثال: `۵۰۰ سکه | 500 | 110000`",
+                buttons=admin_packs_buttons(),
+            )
+            return
+        packs = get_coin_packs()
+        packs.append({
+            "id": f"cp_{int(time.time())}",
+            "name": parts[0],
+            "coins": int(parts[1]),
+            "price": int(parts[2]),
+        })
+        save_sys_cfg()
+        await event.respond(f"✅ بسته **{parts[0]}** اضافه شد.", buttons=admin_packs_buttons())
+
+    elif mode == "pack_edit":
+        idx = st["idx"]
+        packs = get_coin_packs()
+        if idx >= len(packs):
+            await event.respond("❌ بسته پیدا نشد.", buttons=admin_packs_buttons())
+            return
+        parts = [x.strip() for x in raw.split("|")]
+        if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            await event.respond(
+                "❌ فرمت درست نیست.\nمثال: `۱۰۰ سکه | 100 | 30000`",
+                buttons=admin_packs_buttons(),
+            )
+            return
+        packs[idx]["name"] = parts[0]
+        packs[idx]["coins"] = int(parts[1])
+        packs[idx]["price"] = int(parts[2])
+        save_sys_cfg()
+        await event.respond(f"✅ بسته **{parts[0]}** ویرایش شد.", buttons=admin_packs_buttons())
+
+    elif mode == "prod_add":
+        parts = [x.strip() for x in raw.split("|")]
+        if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            await event.respond(
+                "❌ فرمت درست نیست.\n"
+                "مثال اشتراک سلف: `اشتراک ۱۵ روزه | 100 | 15 | فعال‌سازی ۱۵ روز سلف`\n"
+                "مثال محصول سفارشی: `کانفیگ اختصاصی | 80 | 0 | ارسال کانفیگ پرسرعت`",
+                buttons=admin_prods_buttons(),
+            )
+            return
+        prods = get_shop_products()
+        prods.append({
+            "id": f"sp_{int(time.time())}",
+            "name": parts[0],
+            "coins": int(parts[1]),
+            "days": int(parts[2]),
+            "desc": parts[3] if len(parts) > 3 else "",
+        })
+        save_sys_cfg()
+        await event.respond(f"✅ محصول **{parts[0]}** به فروشگاه اضافه شد.", buttons=admin_prods_buttons())
+
+    elif mode == "prod_edit":
+        idx = st["idx"]
+        prods = get_shop_products()
+        if idx >= len(prods):
+            await event.respond("❌ محصول پیدا نشد.", buttons=admin_prods_buttons())
+            return
+        parts = [x.strip() for x in raw.split("|")]
+        if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            await event.respond(
+                "❌ فرمت درست نیست.\nمثال: `اشتراک ۳۰ روزه سلف | 180 | 30 | تمدید ۳۰ روزه`",
+                buttons=admin_prods_buttons(),
+            )
+            return
+        prods[idx]["name"] = parts[0]
+        prods[idx]["coins"] = int(parts[1])
+        prods[idx]["days"] = int(parts[2])
+        prods[idx]["desc"] = parts[3] if len(parts) > 3 else prods[idx].get("desc", "")
+        save_sys_cfg()
+        await event.respond(f"✅ محصول **{parts[0]}** بروزرسانی شد.", buttons=admin_prods_buttons())
+
+
+def panel_home_buttons():
+    return [
+        [Button.inline("⏰ ساعت و فونت", b"pnl:clock"), Button.inline("😴 منشی AFK", b"pnl:afk")],
+        [Button.inline("🌙 حالت شب تهران", b"pnl:night"), Button.inline("⚙️ کارهای خودکار", b"pnl:auto")],
+        [Button.inline("📝 یادداشت‌ها", b"pnl:notes"), Button.inline("⏰ یادآورها", b"pnl:rem")],
+        [Button.inline("🗓 زمان‌بندی", b"pnl:sched"), Button.inline("🧩 دستور اختصاصی", b"pnl:cmds")],
+        [Button.inline("🧰 ابزارهای سریع", b"pnl:tools"), Button.inline("🏠 منوی اصلی", b"pnl:main")],
+    ]
+
+
+def panel_night_buttons(s):
+    nm = s.extra.get("night_mode", {})
+    tog_btn = Button.inline(
+        "🔴 خاموش کردن حالت شب" if nm.get("enabled") else "🟢 روشن کردن حالت شب",
+        b"pnl:night_tog",
+    )
+    return [
+        [tog_btn],
+        [Button.inline("⏰ تنظیم ساعت شروع و پایان (تهران)", b"pnl:night_set_time")],
+        [Button.inline("💬 تغییر متن پیام استراحت", b"pnl:night_set_msg")],
+        [Button.inline("🔙 بازگشت به پنل", b"pnl:home")],
+    ]
+
+
+def panel_afk_buttons(s):
+    status_btn = Button.inline(
+        "🔴 خاموش کردن منشی" if s.afk else "🟢 روشن کردن منشی",
+        b"pnl:afk_off" if s.afk else b"pnl:afk_on_def",
+    )
+    return [
+        [status_btn],
+        [Button.inline("✏️ تنظیم / تغییر متن منشی", b"pnl:afk_set")],
+        [Button.inline("🔙 بازگشت به پنل", b"pnl:home")],
+    ]
+
+
+def panel_auto_buttons(s):
+    rows = [[Button.inline("➕ افزودن کار خودکار جدید", b"pnl:auto_add")]]
+    for name, t in list(s.tasks.items())[:12]:
+        st = "🟢" if t.get("enabled") else "⚪"
+        rows.append([
+            Button.inline(f"{st} {name} ({t['every']}s)", f"pnl:auto_tog:{name}".encode()),
+            Button.inline("🗑", f"pnl:auto_del:{name}".encode()),
+        ])
+    rows.append([Button.inline("🔙 بازگشت به پنل", b"pnl:home")])
+    return rows
+
+
+def panel_notes_buttons(s):
+    rows = [[Button.inline("➕ یادداشت جدید", b"pnl:note_add")]]
+    for idx, _ in enumerate(s.extra.get("notes", [])[:15]):
+        rows.append([Button.inline(f"🗑 حذف یادداشت #{idx + 1}", f"pnl:note_del:{idx}".encode())])
+    rows.append([Button.inline("🔙 بازگشت به پنل", b"pnl:home")])
+    return rows
+
+
+def panel_cmds_buttons(s):
+    rows = [[Button.inline("➕ افزودن دستور اختصاصی", b"pnl:cmd_add")]]
+    for k in list(s.extra.get("cmds", {}).keys())[:15]:
+        rows.append([Button.inline(f"🗑 حذف .{k}", f"pnl:cmd_del:{k}".encode())])
+    rows.append([Button.inline("🔙 بازگشت به پنل", b"pnl:home")])
+    return rows
+
+
+def panel_tools_buttons(s=None):
+    on_lbl = "🟢 آنلاین همیشگی: روشن" if (s and s.extra.get("always_online")) else "⚪ آنلاین همیشگی: خاموش"
+    seen_lbl = "👁 سین پیوی: روشن" if (s and s.extra.get("auto_seen_pv", True)) else "🙈 سین پیوی: خاموش"
+    pv_lbl = "🔒 قفل پیوی: روشن" if (s and s.extra.get("pv_lock")) else "🔓 قفل پیوی: خاموش"
+    spam_lbl = "🛡 ضداسپم پیوی: روشن" if (s and s.extra.get("antispam_pv")) else "⚪ ضداسپم پیوی: خاموش"
+    allow_cnt = len(s.extra.get("pv_allow", [])) if s else 0
+    return [
+        [Button.inline(on_lbl, b"pnl:t_online"), Button.inline(seen_lbl, b"pnl:t_seen")],
+        [Button.inline(pv_lbl, b"pnl:t_pvlock"), Button.inline(spam_lbl, b"pnl:t_antispam")],
+        [Button.inline("➕ افزودن استثنا", b"pnl:pv_allow_add"), Button.inline(f"🛡 استثناها ({allow_cnt})", b"pnl:pv_allow_list")],
+        [Button.inline("🎲 تاس", b"pnl:t_dice"), Button.inline("🎯 شانس ۱-۱۰۰", b"pnl:t_roll")],
+        [Button.inline("🪙 شیر یا خط", b"pnl:t_flip"), Button.inline("🧮 ماشین‌حساب", b"pnl:t_calc")],
+        [Button.inline("🔤 فونت انگلیسی", b"pnl:t_font"), Button.inline("📐 تبدیل واحد", b"pnl:t_unit")],
+        [Button.inline("📷 ساخت QR", b"pnl:t_qr"), Button.inline("🎙 تبدیل متن به ویس", b"pnl:t_tts")],
+        [Button.inline("📅 تاریخ امروز", b"pnl:t_date"), Button.inline("🔐 نشست‌ها", b"pnl:t_sess")],
+        [Button.inline("📦 بکاپ در Saved", b"pnl:t_bkp"), Button.inline("🔙 بازگشت به پنل", b"pnl:home")],
+    ]
+
+
+def panel_pv_allow_buttons(s):
+    rows = [[Button.inline("➕ افزودن کاربر استثنا", b"pnl:pv_allow_add")]]
+    for tid in s.extra.get("pv_allow", [])[:15]:
+        rows.append([Button.inline(f"❌ حذف استثنا: {tid}", f"pnl:pv_allow_del:{tid}".encode())])
+    rows.append([Button.inline("🔙 بازگشت به ابزارها", b"pnl:tools")])
+    return rows
+
+
+async def open_panel_view(event, view="home"):
+    uid = event.sender_id
+    if view == "main":
+        panel_prompts.pop(uid, None)
+        admin_shop_prompts.pop(uid, None)
+        await event.edit(START_TEXT, buttons=main_buttons(uid))
+        return
+
+    s = selves.get(uid)
+    if not s:
+        await event.respond("❌ ابتدا با دکمه «🚀 ساخت سلف» یا `/login` سلف خود را روشن کنید.")
+        return
+
+    if view == "home":
+        panel_prompts.pop(uid, None)
+        nm = s.extra.get("night_mode", {})
+        await event.edit(
+            f"🎛 **پنل کنترل سلف**\n"
+            f"ساعت: {'🟢 روشن' if s.clock_cfg.get('enabled') else '⚪ خاموش'}\n"
+            f"حالت شب: {'🟢 روشن' if nm.get('enabled') else '⚪ خاموش'} (`{nm.get('start', '23:30')}` - `{nm.get('end', '07:30')}`)\n"
+            f"آنلاین همیشگی: {'🟢 روشن' if s.extra.get('always_online') else '⚪ خاموش'}\n"
+            f"سین خودکار پیوی: {'👁 روشن' if s.extra.get('auto_seen_pv', True) else '🙈 خاموش'}\n"
+            f"قفل پیوی: {'🔒 روشن' if s.extra.get('pv_lock') else '🔓 خاموش'} (استثنا: {len(s.extra.get('pv_allow', []))})\n"
+            f"ضداسپم پیوی: {'🛡 روشن' if s.extra.get('antispam_pv') else '⚪ خاموش'}\n"
+            f"منشی AFK: {'🟢 روشن' if s.afk else '⚪ خاموش'}\n"
+            f"کارهای خودکار فعال: {sum(1 for t in s.tasks.values() if t.get('enabled'))}",
+            buttons=panel_home_buttons(),
+        )
+    elif view == "night":
+        nm = s.extra.get("night_mode", {})
+        active_now = "🟢 در حال اجرا" if s.is_night_active_now() else "⚪ خارج از بازه / خاموش"
+        await event.edit(
+            f"🌙 **تنظیمات حالت شب (به وقت تهران)**\n\n"
+            f"• وضعیت: {'🟢 روشن' if nm.get('enabled') else '⚪ خاموش'}\n"
+            f"• وضعیت لحظه‌ای: {active_now}\n"
+            f"• بازه زمانی: `{nm.get('start', '23:30')}` تا `{nm.get('end', '07:30')}`\n"
+            f"• پیام پاسخ: {nm.get('message')}",
+            buttons=panel_night_buttons(s),
+        )
+    elif view == "clock":
+        rows = clock_buttons(uid)
+        rows.append([Button.inline("🔙 بازگشت به پنل", b"pnl:home")])
+        await event.edit(CLOCK_TEXT, buttons=rows)
+    elif view == "afk":
+        txt = (
+            f"😴 **تنظیمات منشی خودکار (AFK)**\n\n"
+            f"وضعیت: {'🟢 روشن' if s.afk else '⚪ خاموش'}\n"
+            f"متن فعلی: {s.afk or '—'}"
+        )
+        await event.edit(txt, buttons=panel_afk_buttons(s))
+    elif view == "auto":
+        lines = ["⚙️ **کارهای خودکار**"]
+        if not s.tasks:
+            lines.append("هنوز کاری ثبت نشده است.")
+        else:
+            for n, t in s.tasks.items():
+                st = "🟢" if t.get("enabled") else "⚪"
+                lines.append(f"{st} `{n}` → `{t['text']}` (هر {t['every']}s)")
+        await event.edit("\n".join(lines), buttons=panel_auto_buttons(s))
+    elif view == "notes":
+        notes = s.extra.get("notes", [])
+        body = "\n".join(f"{i + 1}. {n}" for i, n in enumerate(notes)) if notes else "یادداشتی ثبت نشده است."
+        await event.edit(f"📝 **یادداشت‌ها**\n\n{body}", buttons=panel_notes_buttons(s))
+    elif view == "rem":
+        rems = s.extra.get("reminders", [])
+        now = time.time()
+        body = (
+            "\n".join(f"• {max(1, int((r['due'] - now) // 60))} دقیقه دیگر: {r['text']}" for r in rems)
+            if rems else "یادآور فعالی وجود ندارد."
+        )
+        await event.edit(
+            f"⏰ **یادآورها**\n\n{body}",
+            buttons=[
+                [Button.inline("➕ یادآور جدید (فرمت: دقیقه متن)", b"pnl:rem_add")],
+                [Button.inline("🔙 بازگشت به پنل", b"pnl:home")],
+            ],
+        )
+    elif view == "sched":
+        sch = s.extra.get("sched", [])
+        body = (
+            "\n".join(
+                f"• {datetime.fromtimestamp(x['due'], TEHRAN).strftime('%H:%M')}: {x['text']}"
+                for x in sch
+            )
+            if sch else "پیام زمان‌بندی‌شده‌ای ثبت نشده است."
+        )
+        await event.edit(
+            f"🗓 **زمان‌بندی ارسال**\n\n{body}",
+            buttons=[
+                [Button.inline("➕ زمان‌بندی جدید (فرمت: HH:MM متن)", b"pnl:sched_add")],
+                [Button.inline("🔙 بازگشت به پنل", b"pnl:home")],
+            ],
+        )
+    elif view == "cmds":
+        cmds = s.extra.get("cmds", {})
+        body = "\n".join(f"• `.{k}` ← {v}" for k, v in cmds.items()) if cmds else "دستور اختصاصی ثبت نشده است."
+        await event.edit(f"🧩 **دستورهای اختصاصی**\n\n{body}", buttons=panel_cmds_buttons(s))
+    elif view == "tools":
+        await event.edit("🧰 **ابزارهای سریع**\nیکی از دکمه‌ها را بزن:", buttons=panel_tools_buttons(s))
+
+
+@bot.on(events.NewMessage(pattern=r"^/panel$", func=lambda e: e.is_private))
+async def on_panel_cmd(event):
+    uid = event.sender_id
+    if uid not in selves:
+        await event.respond("❌ ابتدا با دکمه «🚀 ساخت سلف» یا `/login` سلف خود را روشن کنید.")
+        return
+    s = selves[uid]
+    nm = s.extra.get("night_mode", {})
+    await event.respond(
+        f"🎛 **پنل کنترل سلف**\n"
+        f"ساعت: {'🟢 روشن' if s.clock_cfg.get('enabled') else '⚪ خاموش'}\n"
+        f"حالت شب: {'🟢 روشن' if nm.get('enabled') else '⚪ خاموش'} (`{nm.get('start', '23:30')}` - `{nm.get('end', '07:30')}`)\n"
+        f"آنلاین همیشگی: {'🟢 روشن' if s.extra.get('always_online') else '⚪ خاموش'}\n"
+        f"سین خودکار پیوی: {'👁 روشن' if s.extra.get('auto_seen_pv', True) else '🙈 خاموش'}\n"
+        f"قفل پیوی: {'🔒 روشن' if s.extra.get('pv_lock') else '🔓 خاموش'} (استثنا: {len(s.extra.get('pv_allow', []))})\n"
+        f"ضداسپم پیوی: {'🛡 روشن' if s.extra.get('antispam_pv') else '⚪ خاموش'}\n"
+        f"منشی AFK: {'🟢 روشن' if s.afk else '⚪ خاموش'}",
+        buttons=panel_home_buttons(),
+    )
+
+
+@bot.on(events.NewMessage(func=lambda e: (
+    e.is_private
+    and e.sender_id in panel_prompts
+    and e.sender_id not in pending_pass
+    and e.sender_id not in pending_coin_receipt
+    and e.sender_id not in admin_shop_prompts
+)))
+async def on_panel_prompt_input(event):
+    text = (event.raw_text or "").strip()
+    if not text or text.startswith("/"):
+        return
+    uid = event.sender_id
+    prompt = panel_prompts.get(uid)
+    s = selves.get(uid)
+    if not prompt or not s:
+        panel_prompts.pop(uid, None)
+        return
+
+    mode = prompt["mode"]
+    data = prompt.setdefault("data", {})
+
+    if mode == "night_set_time":
+        panel_prompts.pop(uid, None)
+        parts = text.split()
+        s_t = parse_hhmm(parts[0]) if len(parts) >= 2 else None
+        e_t = parse_hhmm(parts[1]) if len(parts) >= 2 else None
+        if not s_t or not e_t:
+            await event.respond("❌ فرمت صحیح: `23:30 07:30`", buttons=panel_night_buttons(s))
+            return
+        nm = s.extra.setdefault("night_mode", {})
+        nm["start"] = s_t
+        nm["end"] = e_t
+        nm["enabled"] = True
+        s.night_replied.clear()
+        save_extra()
+        await event.respond(f"🌙 بازه حالت شب به `{s_t}` تا `{e_t}` (وقت تهران) تنظیم و فعال شد.", buttons=panel_night_buttons(s))
+
+    elif mode == "night_set_msg":
+        panel_prompts.pop(uid, None)
+        nm = s.extra.setdefault("night_mode", {})
+        nm["message"] = text
+        save_extra()
+        await event.respond(f"✅ پیام حالت شب به‌روزرسانی شد:\n{text}", buttons=panel_night_buttons(s))
+
+    elif mode == "pv_allow_add":
+        panel_prompts.pop(uid, None)
+        try:
+            cleaned = re.sub(r"^(https?://)?t\.me/", "", text).lstrip("@")
+            if cleaned.lstrip("-").isdigit():
+                tid = int(cleaned)
+            else:
+                ent = await s.c.get_entity(cleaned)
+                tid = utils.get_peer_id(ent)
+            s.add_pv_allow(tid)
+            await event.respond(f"✅ کاربر `{tid}` به لیست استثنای قفل پیوی اضافه شد.", buttons=panel_pv_allow_buttons(s))
+        except Exception:
+            await event.respond("❌ آیدی یا یوزرنیم معتبر نیست یا پیدا نشد.", buttons=panel_pv_allow_buttons(s))
+
+    elif mode == "afk_text":
+        panel_prompts.pop(uid, None)
+        s.afk = text
+        s.afk_since = time.time()
+        s.replied = set()
+        await event.respond(f"✅ منشی AFK روشن شد با متن:\n`{text}`", buttons=panel_afk_buttons(s))
+
+    elif mode == "auto_step1_name":
+        data["name"] = text.split()[0].lower()
+        prompt["mode"] = "auto_step2_cmd"
+        await event.respond("حالا **متن یا دستور** ارسالی را بفرست (مثلاً `/fish`):")
+
+    elif mode == "auto_step2_cmd":
+        data["text"] = text
+        prompt["mode"] = "auto_step3_every"
+        await event.respond("چند **ثانیه** یک‌بار ارسال شود؟ (حداقل ۶۰، مثلاً `600`):")
+
+    elif mode == "auto_step3_every":
+        every = max(60, int(text)) if text.isdigit() else 600
+        data["every"] = every
+        prompt["mode"] = "auto_step4_chat"
+        await event.respond("در کدام گروه یا چت ارسال شود؟ (**@یوزرنیم** یا **آیدی عددی** بفرست):")
+
+    elif mode == "auto_step4_chat":
+        panel_prompts.pop(uid, None)
+        name = data["name"]
+        target = re.sub(r"^(https?://)?t\.me/", "", text).lstrip("@")
+        try:
+            ent = await s.c.get_entity(int(target) if target.lstrip("-").isdigit() else target)
+            chat_id = utils.get_peer_id(ent)
+        except Exception:
+            await event.respond("❌ چت/گروه پیدا نشد. باید عضو آن باشید.")
+            return
+        s.tasks[name] = {"text": data["text"], "every": data["every"], "chat": chat_id, "enabled": True}
+        save_auto()
+        s.start_auto(name)
+        await event.respond(f"✅ کار `{name}` ذخیره و روشن شد.", buttons=panel_auto_buttons(s))
+
+    elif mode == "note_add":
+        panel_prompts.pop(uid, None)
+        s.extra.setdefault("notes", []).append(text)
+        save_extra()
+        await event.respond("✅ یادداشت ذخیره شد.", buttons=panel_notes_buttons(s))
+
+    elif mode == "rem_add":
+        panel_prompts.pop(uid, None)
+        parts = text.split(maxsplit=1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            await event.respond("❌ فرمت صحیح: `10 یادآوری مهم`")
+            return
+        due = time.time() + int(parts[0]) * 60
+        s.extra.setdefault("reminders", []).append({"due": due, "text": parts[1], "chat": uid})
+        save_extra()
+        await event.respond(f"✅ یادآور برای {parts[0]} دقیقه دیگر ثبت شد.", buttons=panel_home_buttons())
+
+    elif mode == "sched_add":
+        panel_prompts.pop(uid, None)
+        m = re.match(r"^(\d{1,2}):(\d{2})\s+([\s\S]+)$", text)
+        if not m:
+            await event.respond("❌ فرمت صحیح: `21:30 متن پیام`")
+            return
+        hh, mm, msg_txt = int(m.group(1)), int(m.group(2)), m.group(3)
+        now = datetime.now(TEHRAN)
+        target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if target <= now:
+            target += timedelta(days=1)
+        s.extra.setdefault("sched", []).append({"due": target.timestamp(), "text": msg_txt, "chat": uid})
+        save_extra()
+        await event.respond(f"✅ ارسال برای ساعت {hh:02d}:{mm:02d} تنظیم شد.", buttons=panel_home_buttons())
+
+    elif mode == "cmd_add":
+        panel_prompts.pop(uid, None)
+        parts = text.split(maxsplit=1)
+        if len(parts) != 2:
+            await event.respond("❌ فرمت صحیح: `سلام متن پاسخ`")
+            return
+        cname = parts[0].lower().lstrip(".")
+        s.extra.setdefault("cmds", {})[cname] = parts[1]
+        save_extra()
+        await event.respond(f"✅ دستور `.{cname}` ذخیره شد.", buttons=panel_cmds_buttons(s))
+
+    elif mode == "tool_calc":
+        panel_prompts.pop(uid, None)
+        try:
+            res = safe_eval(ast.parse(text, mode="eval"))
+            await event.respond(f"🧮 `{text}` = `{res}`", buttons=panel_tools_buttons(s))
+        except Exception:
+            await event.respond("❌ عبارت ریاضی نامعتبر است.", buttons=panel_tools_buttons(s))
+
+    elif mode == "tool_font":
+        panel_prompts.pop(uid, None)
+        await event.respond("\n".join(make_font(text, u, l) for u, l in FONTS), buttons=panel_tools_buttons(s))
+
+    elif mode == "tool_unit":
+        panel_prompts.pop(uid, None)
+        try:
+            v, f, t = text.split()
+            res = convert_unit(float(v), f, t)
+            await event.respond(f"📐 `{v} {f}` = `{round(res, 4)} {t}`", buttons=panel_tools_buttons(s))
+        except Exception:
+            await event.respond("❌ فرمت صحیح: `10 km mile` یا `36 c f`", buttons=panel_tools_buttons(s))
+
+    elif mode == "tool_qr":
+        panel_prompts.pop(uid, None)
+        img = make_qr(text)
+        if not img:
+            await event.respond("❌ ساخت QR امکان‌پذیر نیست.", buttons=panel_tools_buttons(s))
+            return
+        await event.respond(file=img, message="📷 کد QR آماده شد:", buttons=panel_tools_buttons(s))
+
+    elif mode == "tool_tts":
+        panel_prompts.pop(uid, None)
+        if not gTTS:
+            await event.respond("❌ ماژول gTTS نصب نیست.", buttons=panel_tools_buttons(s))
+            return
+        mp3_path = f"pnl_tts_{uid}_{int(time.time())}.mp3"
+        try:
+            await asyncio.to_thread(lambda: gTTS(text=text[:500], lang="fa").save(mp3_path))
+            await event.respond(file=mp3_path, message="🎙 فایل صوتی آماده شد:", buttons=panel_tools_buttons(s))
+        except Exception as e:
+            await event.respond(f"❌ خطا در ساخت صدا: {e}", buttons=panel_tools_buttons(s))
+        finally:
+            if os.path.exists(mp3_path):
+                try:
+                    os.remove(mp3_path)
+                except Exception:
+                    pass
+
+
+@bot.on(events.NewMessage(pattern=r"^/start(?:\s+(\S+))?$", func=lambda e: e.is_private))
 async def on_start(event):
-    await event.respond(START_TEXT, buttons=main_buttons(event.sender_id))
+    uid = event.sender_id
+    arg = (event.pattern_match.group(1) or "").strip()
+    is_new = not known_user(uid)
+    if arg.startswith("ref_") and arg[4:].isdigit() and is_new:
+        ref = int(arg[4:])
+        if ref != uid and known_user(ref) and str(uid) not in plus_ref_done:
+            plus_ref_done[str(uid)] = ref
+            add_coins(ref, REF_COINS)
+            add_coins(uid, REF_NEW_COINS)
+            try:
+                await bot.send_message(ref, f"🎉 یه نفر با لینک دعوت تو وارد شد! +{REF_COINS} سکه گرفتی.")
+            except Exception:
+                pass
+    if str(uid) not in plus_users:
+        plus_users[str(uid)] = int(time.time())
+    save_plus_data()
+    await event.respond(START_TEXT, buttons=main_buttons(uid))
+
+
+@bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id))
+async def track_plus_users(event):
+    k = str(event.sender_id)
+    if k not in plus_users:
+        plus_users[k] = int(time.time())
+        save_plus_data()
+
+
+async def top_coins_text(n=10):
+    items = sorted(
+        ((u, c) for u, c in game_coins.items() if u != ADMIN_ID),
+        key=lambda x: -x[1],
+    )[:n]
+    if not items:
+        return "هنوز کسی سکه نداره."
+    medals = ["🥇", "🥈", "🥉"]
+    lines = ["🏆 **ثروتمندترین‌ها**\n"]
+    for i, (u, c) in enumerate(items):
+        try:
+            ent = await bot.get_entity(u)
+            name = ((getattr(ent, "first_name", "") or "") + " " + (getattr(ent, "last_name", "") or "")).strip() or str(u)
+        except Exception:
+            name = str(u)
+        lines.append(f"{medals[i] if i < 3 else str(i + 1) + '.'} {name} — **{c:,}** سکه")
+    return "\n".join(lines)
+
+
+@bot.on(events.NewMessage(pattern=r"^/daily$", func=lambda e: e.is_private))
+async def on_daily_cmd(event):
+    uid = event.sender_id
+    if uid == ADMIN_ID:
+        await event.respond("تو ادمینی و سکه‌ات نامحدوده 😎")
+        return
+    if DAILY_COINS <= 0:
+        await event.respond("هدیه روزانه فعلاً غیرفعاله.")
+        return
+    last = float(plus_daily.get(str(uid), 0))
+    left = 86400 - (time.time() - last)
+    if left > 0:
+        await event.respond(f"⏳ هدیه امروزت رو گرفتی. {int(left // 3600)} ساعت و {int(left % 3600 // 60)} دقیقه دیگه بیا.")
+        return
+    plus_daily[str(uid)] = time.time()
+    save_plus_data()
+    add_coins(uid, DAILY_COINS)
+    await event.respond(f"🎁 **{DAILY_COINS} سکه** هدیه روزانه گرفتی!\n🪙 موجودی: **{coins_text(uid)}**")
+
+
+@bot.on(events.NewMessage(pattern=r"^/ref$", func=lambda e: e.is_private))
+async def on_ref_cmd(event):
+    me = await bot.get_me()
+    link = f"https://t.me/{me.username}?start=ref_{event.sender_id}"
+    await event.respond(
+        f"👥 **لینک دعوت تو**\n`{link}`\n\n"
+        f"هر نفر جدید که با این لینک وارد بشه، **{REF_COINS} سکه** می‌گیری و اون هم **{REF_NEW_COINS} سکه** هدیه می‌گیره."
+    )
+
+
+@bot.on(events.NewMessage(pattern=r"^/top$", func=lambda e: e.is_private))
+async def on_top_cmd(event):
+    await event.respond(await top_coins_text())
+
+
+@bot.on(events.NewMessage(pattern=r"^/transfer\s+(\d+)\s+(\d+)$", func=lambda e: e.is_private))
+async def on_transfer_cmd(event):
+    uid = event.sender_id
+    to, amt = int(event.pattern_match.group(1)), int(event.pattern_match.group(2))
+    ok, err = do_transfer(uid, to, amt)
+    if not ok:
+        await event.respond(err)
+        return
+    await event.respond(f"✅ **{amt:,} سکه** به `{to}` منتقل شد.\n🪙 موجودی تو: **{coins_text(uid)}**")
+    try:
+        await bot.send_message(to, f"🎁 `{uid}` برات **{amt:,} سکه** فرستاد.\n🪙 موجودی: **{coins_text(to)}**")
+    except Exception:
+        pass
+
+
+@bot.on(events.NewMessage(pattern=r"^/broadcast\s+([\s\S]+)$", func=lambda e: e.is_private))
+async def on_broadcast_cmd(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    text = event.pattern_match.group(1).strip()
+    ids = {int(k) for k in plus_users} | set(game_coins) | set(subs) | set(sessions)
+    ids.discard(ADMIN_ID)
+    msg = await event.respond(f"📣 در حال ارسال به {len(ids)} نفر…")
+    ok = fail = 0
+    for u in ids:
+        for _ in range(2):
+            try:
+                await bot.send_message(u, text)
+                ok += 1
+                break
+            except FloodWaitError as e:
+                await asyncio.sleep(e.seconds + 1)
+            except Exception:
+                fail += 1
+                break
+        await asyncio.sleep(0.06)
+    await msg.edit(f"📣 پایان ارسال\n✅ موفق: {ok}\n❌ ناموفق: {fail}")
+
+
+@bot.on(events.NewMessage(pattern=r"^/stats$", func=lambda e: e.is_private))
+async def on_admin_stats_cmd(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    active_subs = sum(1 for u in subs if has_sub(u) and u != ADMIN_ID)
+    total_coins = sum(c for u, c in game_coins.items() if u != ADMIN_ID)
+    await event.respond(
+        "📊 **آمار VoltNet**\n"
+        f"👥 کاربران ثبت‌شده: {len(plus_users)}\n"
+        f"🟢 سلف روشن: {len(selves)} (نامحدود)\n"
+        f"⏳ اشتراک فعال: {active_subs}\n"
+        f"🪙 مجموع سکه کاربران: {total_coins:,}\n"
+        f"🧑‍💼 نماینده‌ها: {len(agents_cfg)}\n"
+        f"🤝 دعوت‌های موفق: {len(plus_ref_done)}"
+    )
+
+
+@bot.on(events.NewMessage(pattern=r"^/plus$", func=lambda e: e.is_private))
+async def on_plus_cmd(event):
+    txt = (
+        "✨ **دستورات اضافه ربات**\n\n"
+        "`/daily` ← هدیه روزانه سکه\n"
+        "`/ref` ← لینک دعوت (سکه برای دعوت)\n"
+        "`/top` ← ثروتمندترین‌ها\n"
+        "`/transfer آیدی تعداد` ← انتقال سکه\n"
+        "تو گروه بازی: `جدول` و `انتقال 50` (ریپلای)\n"
+    )
+    if event.sender_id == ADMIN_ID:
+        txt += "\n**ادمین:**\n`/broadcast متن` ← پیام همگانی\n`/stats` ← آمار کلی"
+    await event.respond(txt)
 
 
 @bot.on(events.NewMessage(pattern=r"^/status$", func=lambda e: e.is_private))
@@ -1206,15 +3304,108 @@ async def on_status_cmd(event):
     await show_status(event)
 
 
+@bot.on(events.NewMessage(pattern=r"^/setgamegroup(?:\s+(.+))?$", func=lambda e: e.is_private))
+async def on_setgamegroup(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    raw = (event.pattern_match.group(1) or "").strip()
+    if not raw:
+        cur = get_game_group()
+        await event.respond(
+            f"🎮 گروه بازی فعلی: `{cur or 'تنظیم نشده'}`\n"
+            "برای تنظیم: `/setgamegroup -1001234567890` یا `@username`\n"
+            "برای خاموش کردن: `/setgamegroup off`"
+        )
+        return
+    if raw.lower() in ("off", "none", "clear"):
+        sys_cfg.pop("game_group", None)
+        save_sys_cfg()
+        await event.respond("✅ گروه بازی غیرفعال شد.")
+        return
+    target = int(raw) if raw.lstrip("-").isdigit() else raw
+    try:
+        ent = await bot.get_entity(target)
+        peer_id = utils.get_peer_id(ent)
+        sys_cfg["game_group"] = peer_id
+        save_sys_cfg()
+        await event.respond(f"✅ گروه بازی روی `{peer_id}` تنظیم شد.")
+    except Exception as e:
+        await event.respond(f"❌ گروه پیدا نشد: `{e}`")
+
+
+@bot.on(events.NewMessage(pattern=r"^/addcoins (\d+) (-?\d+)$", func=lambda e: e.is_private))
+async def on_addcoins(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    uid, amt = int(event.pattern_match.group(1)), int(event.pattern_match.group(2))
+    add_coins(uid, amt)
+    await event.respond(f"✅ موجودی سکه `{uid}` اکنون: **{coins_text(uid)}**")
+
+
+@bot.on(events.NewMessage(pattern=r"^/setmainbot(?:\s+(.+))?$", func=lambda e: e.is_private))
+async def on_setmainbot(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    raw = (event.pattern_match.group(1) or "").strip()
+    if not raw:
+        cur = get_main_bot_url() or "تنظیم نشده"
+        await event.respond(
+            f"🔗 لینک ربات اصلی فعلی: `{cur}`\n"
+            "برای تنظیم: `/setmainbot @username_ربات_اصلی`\n"
+            "برای حذف: `/setmainbot off`"
+        )
+        return
+    if raw.lower() in ("off", "none", "clear"):
+        sys_cfg.pop("main_bot_username", None)
+        save_sys_cfg()
+        await event.respond("✅ دکمه لینک خرید مستقیم غیرفعال شد.")
+        return
+    cleaned = re.sub(r"^(https?://)?t\.me/", "", raw).lstrip("@").strip()
+    sys_cfg["main_bot_username"] = cleaned
+    save_sys_cfg()
+    await event.respond(f"✅ دکمه «همین حالا خرید کن» روی `https://t.me/{cleaned}` تنظیم شد.")
+
+
+@bot.on(events.NewMessage(pattern=r"^/setlog(?:\s+(.+))?$", func=lambda e: e.is_private))
+async def on_setlog(event):
+    if event.sender_id != ADMIN_ID:
+        return
+    raw = (event.pattern_match.group(1) or "").strip()
+    if not raw:
+        cur = get_log_channel()
+        await event.respond(
+            f"📢 کانال گزارش فعلی: `{cur or 'تنظیم نشده'}`\n"
+            "برای تنظیم: `/setlog @username` یا `/setlog -1001234567890`\n"
+            "برای خاموش کردن: `/setlog off`"
+        )
+        return
+    if raw.lower() in ("off", "none", "clear"):
+        sys_cfg["log_channel"] = None
+        save_sys_cfg()
+        await event.respond("✅ کانال گزارش خاموش شد.")
+        return
+    target = int(raw) if raw.lstrip("-").isdigit() else raw
+    try:
+        ent = await bot.get_entity(target)
+        peer_id = utils.get_peer_id(ent)
+        await bot.send_message(peer_id, "✅ کانال گزارش خرید و تست VoltNet با موفقیت متصل شد.")
+        sys_cfg["log_channel"] = peer_id
+        save_sys_cfg()
+        await event.respond(f"✅ کانال گزارش روی `{peer_id}` تنظیم و تست شد.")
+    except Exception as e:
+        await event.respond(f"❌ اتصال به کانال انجام نشد: `{e}`")
+
+
 @bot.on(events.NewMessage(pattern=r"^/users$", func=lambda e: e.is_private))
 async def on_users(event):
     if event.sender_id != ADMIN_ID:
         return
-    lines = [f"👥 سلف فعال: {len(selves)} از {MAX_USERS}", ""]
-    for uid in list(subs)[:40]:
+    lines = [f"👥 سلف فعال: {len(selves)} (نامحدود)", ""]
+    all_uids = set(subs.keys()) | set(game_coins.keys())
+    for uid in list(all_uids)[:40]:
         on = "🟢" if uid in selves else "⚪"
-        lines.append(f"{on} `{uid}` ← {left_text(uid)}")
-    lines.append("\nافزودن دستی اشتراک: `/add آیدی روز`")
+        lines.append(f"{on} `{uid}` ← {left_text(uid)} | {coins_text(uid)}")
+    lines.append("\nافزودن دستی روز: `/add آیدی روز`\nافزودن/کم کردن سکه: `/addcoins آیدی تعداد`")
     await event.respond("\n".join(lines))
 
 
@@ -1224,6 +3415,7 @@ async def on_add(event):
         return
     uid, days = int(event.pattern_match.group(1)), int(event.pattern_match.group(2))
     await activate(uid, days)
+    await send_purchase_log("ثبت دستی اشتراک", uid, f"اشتراک {days} روزه", "دستی توسط ادمین", bot_client=bot)
     await event.respond(f"✅ {days} روز به `{uid}` اضافه شد.")
 
 
@@ -1232,9 +3424,11 @@ async def on_addagent(event):
     if event.sender_id != ADMIN_ID:
         return
     uid, days = int(event.pattern_match.group(1)), int(event.pattern_match.group(2))
-    a = agents_cfg.setdefault(uid, {"commission": 20, "sales": [], "token": None, "card_num": "", "card_owner": ""})
+    a = agents_cfg.setdefault(
+        uid, {"commission": 20, "sales": [], "token": None, "card_num": "", "card_owner": ""}
+    )
     a["enabled"] = True
-    a["expires"] = max(a.get("expires", 0), time.time()) + days * 86400
+    a["expires"] = max(float(a.get("expires", 0) or 0), time.time()) + float(days) * 86400.0
     a["warned"] = False
     save_agents()
     await event.respond(f"✅ `{uid}` به مدت {days} روز نماینده شد.")
@@ -1242,10 +3436,10 @@ async def on_addagent(event):
         await bot.send_message(
             uid,
             f"🎉 نمایندگی VoltNet Self برات فعال شد ({days} روز)!\n\n"
-            "۱) از @BotFather یه ربات جدید با اسم دلخواه خودت بساز و توکنشو بگیر\n"
-            "۲) اینجا بفرست: `/setbottoken توکن`\n"
-            "۳) شماره کارتت رو بده: `/setcard شماره‌کارت نام‌صاحب‌کارت`\n"
-            "۴) وضعیتت: `/agentstatus`")
+            "۱) توکن ربات: `/setbottoken توکن`\n"
+            "۲) کارت: `/setcard شماره‌کارت نام‌صاحب‌کارت`\n"
+            "۳) وضعیت: `/agentstatus`",
+        )
     except Exception:
         pass
 
@@ -1260,8 +3454,8 @@ async def on_agents(event):
     lines = ["🧑‍💼 **نماینده‌ها**"]
     for uid, a in agents_cfg.items():
         st = "🟢" if is_active_agent(uid) else "⚪"
-        rev = sum(s["amount"] for s in a.get("sales", []))
-        left = max(0, int((a.get("expires", 0) - time.time()) // 86400))
+        rev = sum(s.get("amount", 0) for s in a.get("sales", []))
+        left = max(0, int((float(a.get("expires", 0) or 0) - time.time()) // 86400))
         lines.append(f"{st} `{uid}` — {a.get('commission', 20)}٪ — فروش: {rev:,} ت — {left} روز مونده")
     await event.respond("\n".join(lines))
 
@@ -1283,14 +3477,13 @@ async def on_setcommission(event):
 async def on_setbottoken(event):
     uid = event.sender_id
     if not is_active_agent(uid):
-        await event.respond("❌ نمایندگیت فعال نیست. از ادمین بخواه فعالش کنه.")
+        await event.respond("❌ نمایندگیت فعال نیست.")
         return
     agents_cfg[uid]["token"] = event.pattern_match.group(1).strip()
     save_agents()
     msg = await event.respond("⏳ در حال راه‌اندازی ربات نمایندگیت…")
     ok = await start_agent_bot(uid)
-    await msg.edit("✅ ربات نمایندگیت روشن شد! مشتری‌هات می‌تونن باهاش `/start` بزنن." if ok else
-                    "❌ این توکن کار نکرد. از @BotFather یه توکن معتبر بگیر و دوباره `/setbottoken` بزن.")
+    await msg.edit("✅ ربات نمایندگیت روشن شد!" if ok else "❌ این توکن کار نکرد.")
 
 
 @bot.on(events.NewMessage(pattern=r"^/setcard (\S+) (.+)$", func=lambda e: e.is_private))
@@ -1312,15 +3505,36 @@ async def on_agentstatus(event):
     if not a:
         await event.respond("نماینده نیستی.")
         return
-    rev = sum(s["amount"] for s in a.get("sales", []))
+    rev = sum(s.get("amount", 0) for s in a.get("sales", []))
     commission_amount = rev * a.get("commission", 20) // 100
     st = "🟢 فعال" if is_active_agent(uid) else "⚪ غیرفعال/تمام‌شده"
-    left = max(0, int((a.get("expires", 0) - time.time()) // 86400))
+    left = max(0, int((float(a.get("expires", 0) or 0) - time.time()) // 86400))
     await event.respond(
         f"🧑‍💼 **وضعیت نمایندگی**\nوضعیت: {st}\nروز باقی‌مانده: {left}\n"
         f"ربات نمایندگی: {'روشن' if uid in agent_clients else 'خاموش'}\n"
         f"تعداد فروش: {len(a.get('sales', []))}\nمجموع فروش: {rev:,} تومان\n"
-        f"سهم تو ({a.get('commission', 20)}٪ از فروش): {commission_amount:,} تومان")
+        f"سهم تو ({a.get('commission', 20)}٪): {commission_amount:,} تومان"
+    )
+
+
+def build_full_backup_payload():
+    return {
+        "sessions": sessions,
+        "subs": subs,
+        "auto": auto_cfg,
+        "clock": clock_cfg,
+        "extra": extra_cfg,
+        "agents": agents_cfg,
+        "leaderboard": leaderboard,
+        "appkeys": appkeys,
+        "sys_cfg": sys_cfg,
+        "game_coins": game_coins,
+        "plus": {
+            "users": plus_users,
+            "daily": plus_daily,
+            "ref_done": plus_ref_done,
+        },
+    }
 
 
 @bot.on(events.NewMessage(pattern=r"^/backupall$", func=lambda e: e.is_private))
@@ -1328,18 +3542,13 @@ async def on_backupall(event):
     if event.sender_id != ADMIN_ID:
         return
     await event.respond("📦 در حال آماده‌سازی بکاپ کامل…")
-    data = {
-        "sessions": sessions, "subs": subs, "auto": auto_cfg, "clock": clock_cfg,
-        "extra": extra_cfg, "agents": agents_cfg, "leaderboard": leaderboard,
-        "appkeys": appkeys,
-    }
-    buf = io.BytesIO(json.dumps(data, ensure_ascii=False, indent=2).encode())
+    data = build_full_backup_payload()
+    buf = io.BytesIO(json.dumps(data, ensure_ascii=False, indent=2, default=str).encode())
     buf.name = f"voltnet_full_backup_{int(time.time())}.json"
     await bot.send_file(
         ADMIN_ID, buf,
-        caption="📦 بکاپ کامل VoltNet Self\nاین فایل رو جایی امن نگه دار.\n\n"
-                "برای بازگردانی (رو همین اکانت یا یه ربات/سرور جدید):\n"
-                "رو همین فایل ریپلای کن و `/restoreall` بزن.")
+        caption="📦 بکاپ کامل VoltNet Self\nبرای بازگردانی روی همین فایل ریپلای کن و `/restoreall` بزن.",
+    )
 
 
 @bot.on(events.NewMessage(pattern=r"^/restoreall$", func=lambda e: e.is_private))
@@ -1348,7 +3557,7 @@ async def on_restoreall(event):
         return
     reply = await event.get_reply_message()
     if not reply or not reply.document:
-        await event.respond("❌ اول روی فایل بکاپ (همونی که `/backupall` داد) ریپلای کن، بعد `/restoreall` بزن.")
+        await event.respond("❌ اول روی فایل بکاپ ریپلای کن و بعد `/restoreall` بزن.")
         return
     msg = await event.respond("⏳ در حال بازگردانی…")
     try:
@@ -1356,7 +3565,7 @@ async def on_restoreall(event):
         data = json.loads(raw.decode("utf-8"))
 
         def conv(d):
-            return {int(k): v for k, v in d.items()}
+            return {int(k): v for k, v in d.items()} if isinstance(d, dict) else {}
 
         sessions.clear(); sessions.update(conv(data.get("sessions", {})))
         subs.clear(); subs.update(conv(data.get("subs", {})))
@@ -1365,11 +3574,22 @@ async def on_restoreall(event):
         extra_cfg.clear(); extra_cfg.update(conv(data.get("extra", {})))
         agents_cfg.clear(); agents_cfg.update(conv(data.get("agents", {})))
         leaderboard.clear(); leaderboard.update(conv(data.get("leaderboard", {})))
-        appkeys.clear(); appkeys.update(data.get("appkeys", {}))
-        save_sessions(); save_subs(); save_auto(); save_clock()
-        save_extra(); save_agents(); save_leaderboard(); save_appkeys()
+        game_coins.clear(); game_coins.update({int(k): int(v) for k, v in data.get("game_coins", {}).items()})
+        appkeys.clear(); appkeys.update({str(k): int(v) for k, v in data.get("appkeys", {}).items()})
+        sys_cfg.clear(); sys_cfg.update(data.get("sys_cfg", {}))
 
-        await msg.edit("⏳ بکاپ لود شد، الان سلف‌ها و ربات‌های نمایندگی رو روشن می‌کنم…")
+        plus_block = data.get("plus", {})
+        if isinstance(plus_block, dict):
+            if isinstance(plus_block.get("users"), dict):
+                plus_users.clear(); plus_users.update({str(k): v for k, v in plus_block["users"].items()})
+            if isinstance(plus_block.get("daily"), dict):
+                plus_daily.clear(); plus_daily.update({str(k): v for k, v in plus_block["daily"].items()})
+            if isinstance(plus_block.get("ref_done"), dict):
+                plus_ref_done.clear(); plus_ref_done.update({str(k): v for k, v in plus_block["ref_done"].items()})
+
+        await save_sessions()
+        save_subs(); save_auto(); save_clock()
+        save_extra(); save_agents(); save_leaderboard(); save_appkeys(); save_sys_cfg(); save_game_coins(); save_plus_data()
 
         for uid in list(selves):
             try:
@@ -1391,26 +3611,28 @@ async def on_restoreall(event):
                 except Exception as e:
                     print("agent restore error:", uid, e)
 
-        await msg.edit(
-            f"✅ بازگردانی کامل شد.\n"
-            f"👥 {len(sessions)} حساب، 🧑‍💼 {len(agents_cfg)} نماینده، 🟢 {len(selves)} سلف روشن.\n\n"
-            "نکته: اگه سشن قدیمی (سروری که قبلاً باز بوده) هنوز جایی روشنه، اول اونو خاموش کن "
-            "تا با این یکی تداخل نکنه.")
+        await msg.edit(f"✅ بازگردانی کامل شد.\n🟢 {len(selves)} سلف روشن.")
     except Exception as e:
         print("restoreall error:", e)
         await msg.edit(f"❌ بازگردانی انجام نشد: {e}")
 
 
-@bot.on(events.NewMessage(pattern=r"^/buy$", func=lambda e: e.is_private))
-async def on_buy(event):
-    await show_plans(event)
+@bot.on(events.NewMessage(pattern=r"^/(buy|buycoins)$", func=lambda e: e.is_private))
+async def on_buycoins_cmd(event):
+    await show_coin_plans(event)
+
+
+@bot.on(events.NewMessage(pattern=r"^/shop$", func=lambda e: e.is_private))
+async def on_shop_cmd(event):
+    await show_coin_shop(event)
 
 
 @bot.on(events.NewMessage(pattern=r"^/cancel$", func=lambda e: e.is_private))
 async def on_cancel(event):
-    uid = event.sender_id
-    pending_receipt.pop(uid, None)
-    await cleanup_phone_login(uid)
+    pending_coin_receipt.pop(event.sender_id, None)
+    admin_shop_prompts.pop(event.sender_id, None)
+    panel_prompts.pop(event.sender_id, None)
+    await cleanup_phone_login(event.sender_id, logout_client=False)
     await event.respond("انصراف داده شد.")
 
 
@@ -1434,29 +3656,265 @@ async def on_appkey(event):
     uid = event.sender_id
     key = ensure_appkey(uid)
     await event.respond(
-        f"🔑 **کلید برنامهٔ اندروید**\n`{key}`\n\n"
-        "این کلید رو تو برنامه وارد کن تا به سلفت وصل بشه.\n"
-        "⚠️ این کلید فقط مال خودته و معادل رمز عبورته — به کسی ندش.\n"
-        "تا وقتی اشتراکت فعاله کار می‌کنه؛ اگه تموم بشه برنامه میگه «کلید منقضی شده».",
-        buttons=[[Button.inline("🔁 ساخت کلید جدید (کلید قبلی غیرفعال می‌شه)", b"newkey")]])
+        f"🔑 **کلید برنامهٔ اندروید**\n`{key}`\n\nاین کلید را در برنامه وارد کن.",
+        buttons=[[Button.inline("🔁 ساخت کلید جدید", b"newkey")]],
+    )
 
 
 @bot.on(events.NewMessage(pattern=r"^/newappkey$", func=lambda e: e.is_private))
 async def on_newappkey(event):
     uid = event.sender_id
     set_appkey(uid, new_appkey())
-    await event.respond(f"✅ کلید جدید ساخته شد:\n`{get_appkey(uid)}`\n\nکلید قبلی همین الان از کار افتاد.")
+    await event.respond(f"✅ کلید جدید ساخته شد:\n`{get_appkey(uid)}`")
 
 
 @bot.on(events.CallbackQuery)
 async def on_button(event):
     data = event.data
+    uid = event.sender_id
+
+    if data.startswith(b"sadm:"):
+        if uid != ADMIN_ID:
+            await event.answer("فقط ادمین", alert=True)
+            return
+        await event.answer()
+        sub = data.decode()[5:]
+        if sub == "home":
+            admin_shop_prompts.pop(ADMIN_ID, None)
+            await event.edit(
+                "⚙️ **مدیریت سکه، قیمت‌ها و محصولات فروشگاه**\nیکی از بخش‌ها را انتخاب کن:",
+                buttons=admin_shop_home_buttons(),
+            )
+        elif sub == "packs":
+            lines = ["🪙 **بسته‌های خرید سکه فعلی:**\n"]
+            for i, p in enumerate(get_coin_packs(), 1):
+                lines.append(f"{i}. **{p['name']}** → `{p['coins']:,}` سکه | **{price_text(p['price'])}** تومان")
+            await event.edit("\n".join(lines), buttons=admin_packs_buttons())
+        elif sub == "pack_add":
+            admin_shop_prompts[ADMIN_ID] = {"mode": "pack_add"}
+            await event.respond(
+                "➕ **افزودن بسته سکه جدید**\n"
+                "اطلاعات را با فرمت زیر بفرست:\n"
+                "`نام بسته | تعداد سکه | قیمت به تومان`\n\n"
+                "مثال:\n`۵۰۰ سکه | 500 | 110000`"
+            )
+        elif sub.startswith("pack_edit:"):
+            idx = int(sub.split(":")[1])
+            packs = get_coin_packs()
+            if idx < len(packs):
+                cur = packs[idx]
+                admin_shop_prompts[ADMIN_ID] = {"mode": "pack_edit", "idx": idx}
+                await event.respond(
+                    f"✏️ **ویرایش بسته:** {cur['name']} ({cur['coins']} سکه / {cur['price']} تومان)\n\n"
+                    "مقادیر جدید را با فرمت زیر بفرست:\n"
+                    "`نام جدید | تعداد سکه جدید | قیمت جدید به تومان`\n\n"
+                    "مثال:\n`۱۰۰ سکه ویژه | 100 | 30000`"
+                )
+        elif sub.startswith("pack_del:"):
+            idx = int(sub.split(":")[1])
+            packs = get_coin_packs()
+            if idx < len(packs):
+                packs.pop(idx)
+                save_sys_cfg()
+            await event.edit("🗑 بسته سکه حذف شد.", buttons=admin_packs_buttons())
+        elif sub == "prods":
+            lines = ["🛒 **محصولات فروشگاه (قابل خرید با سکه):**\n"]
+            for i, p in enumerate(get_shop_products(), 1):
+                kind = f"({p['days']} روز سلف)" if p.get("days", 0) > 0 else "(محصول سفارشی)"
+                lines.append(f"{i}. **{p['name']}** → **{p['coins']:,} سکه** {kind}")
+            await event.edit("\n".join(lines), buttons=admin_prods_buttons())
+        elif sub == "prod_add":
+            admin_shop_prompts[ADMIN_ID] = {"mode": "prod_add"}
+            await event.respond(
+                "➕ **افزودن محصول جدید به فروشگاه**\n"
+                "اطلاعات را با فرمت زیر بفرست:\n"
+                "`نام محصول | قیمت به سکه | تعداد روز سلف | توضیحات کوتاه`\n\n"
+                "• اگر محصول اشتراک سلف است، تعداد روز را بنویس (مثل `15`)\n"
+                "• اگر محصول غیراشتراکی است (مثل کانفیگ یا خدمات)، تعداد روز را `0` بگذار.\n\n"
+                "مثال:\n`اشتراک ۱۵ روزه سلف | 110 | 15 | تمدید ۱۵ روز سلف`"
+            )
+        elif sub.startswith("prod_edit:"):
+            idx = int(sub.split(":")[1])
+            prods = get_shop_products()
+            if idx < len(prods):
+                cur = prods[idx]
+                admin_shop_prompts[ADMIN_ID] = {"mode": "prod_edit", "idx": idx}
+                await event.respond(
+                    f"✏️ **ویرایش محصول:** {cur['name']} ({cur['coins']} سکه / {cur.get('days', 0)} روز)\n\n"
+                    "مقادیر جدید را با فرمت زیر بفرست:\n"
+                    "`نام جدید | قیمت جدید به سکه | تعداد روز سلف | توضیحات`"
+                )
+        elif sub.startswith("prod_del:"):
+            idx = int(sub.split(":")[1])
+            prods = get_shop_products()
+            if idx < len(prods):
+                prods.pop(idx)
+                save_sys_cfg()
+            await event.edit("🗑 محصول حذف شد.", buttons=admin_prods_buttons())
+        elif sub == "initcoins":
+            admin_shop_prompts[ADMIN_ID] = {"mode": "initcoins"}
+            await event.respond(
+                f"🎁 مقدار فعلی سکه اولیه کاربران جدید: **{get_initial_coins():,} سکه**\n"
+                "عدد جدید را بفرست (مثلاً `0` یا `50`):"
+            )
+        return
+
+    if data.startswith(b"pnl:"):
+        await event.answer()
+        cmd_str = data.decode()[4:]
+        s = selves.get(uid)
+        if cmd_str in ("main", "home", "night", "clock", "afk", "auto", "notes", "rem", "sched", "cmds", "tools"):
+            await open_panel_view(event, cmd_str)
+        elif not s:
+            await event.respond("❌ ابتدا سلف خود را روشن کنید: /login")
+        elif cmd_str == "night_tog":
+            nm = s.extra.setdefault("night_mode", {})
+            nm["enabled"] = not bool(nm.get("enabled"))
+            s.night_replied.clear()
+            save_extra()
+            await open_panel_view(event, "night")
+        elif cmd_str == "night_set_time":
+            panel_prompts[uid] = {"mode": "night_set_time", "data": {}}
+            await event.respond("ساعت شروع و پایان حالت شب به وقت تهران را بفرست (مثلاً `23:30 07:30`):")
+        elif cmd_str == "night_set_msg":
+            panel_prompts[uid] = {"mode": "night_set_msg", "data": {}}
+            await event.respond("متن پیام استراحت برای حالت شب را بفرست:")
+        elif cmd_str == "t_online":
+            await s.set_always_online(not bool(s.extra.get("always_online")))
+            await event.respond(
+                "✅ آنلاین همیشگی روشن شد." if s.extra.get("always_online") else "⚪ آنلاین همیشگی خاموش شد.",
+                buttons=panel_tools_buttons(s),
+            )
+        elif cmd_str == "t_seen":
+            cur = bool(s.extra.get("auto_seen_pv", True))
+            s.extra["auto_seen_pv"] = not cur
+            save_extra()
+            await event.respond(
+                "👁 سین خودکار پیوی روشن شد." if not cur else "🙈 سین خودکار پیوی خاموش شد.",
+                buttons=panel_tools_buttons(s),
+            )
+        elif cmd_str == "t_pvlock":
+            s.extra["pv_lock"] = not bool(s.extra.get("pv_lock"))
+            save_extra()
+            await event.respond(
+                "🔒 قفل پیوی برای همه روشن شد." if s.extra.get("pv_lock") else "🔓 قفل پیوی خاموش شد.",
+                buttons=panel_tools_buttons(s),
+            )
+        elif cmd_str == "t_antispam":
+            s.extra["antispam_pv"] = not bool(s.extra.get("antispam_pv"))
+            save_extra()
+            await event.respond(
+                "🛡 ضداسپم پیوی روشن شد." if s.extra.get("antispam_pv") else "⚪ ضداسپم پیوی خاموش شد.",
+                buttons=panel_tools_buttons(s),
+            )
+        elif cmd_str == "pv_allow_add":
+            panel_prompts[uid] = {"mode": "pv_allow_add", "data": {}}
+            await event.respond("آیدی عددی یا @یوزرنیم کاربری که می‌خواهی در قفل پیوی استثنا شود را بفرست:")
+        elif cmd_str == "pv_allow_list":
+            allow = s.extra.get("pv_allow", [])
+            body = "\n".join(f"• `{x}`" for x in allow) if allow else "هیچ کاربری در لیست استثنا نیست."
+            await event.edit(f"🛡 **کاربران استثنا در قفل پیوی**\n\n{body}", buttons=panel_pv_allow_buttons(s))
+        elif cmd_str.startswith("pv_allow_del:"):
+            tid = int(cmd_str.split(":", 1)[1])
+            s.remove_pv_allow(tid)
+            await event.edit("🗑 از لیست استثنا حذف شد.", buttons=panel_pv_allow_buttons(s))
+        elif cmd_str == "afk_off":
+            s.afk = None
+            await open_panel_view(event, "afk")
+        elif cmd_str == "afk_on_def":
+            s.afk = "الان در دسترس نیستم"
+            s.afk_since = time.time()
+            s.replied = set()
+            await open_panel_view(event, "afk")
+        elif cmd_str == "afk_set":
+            panel_prompts[uid] = {"mode": "afk_text", "data": {}}
+            await event.respond("متن دلیل منشی خودکار را بفرست:")
+        elif cmd_str == "auto_add":
+            panel_prompts[uid] = {"mode": "auto_step1_name", "data": {}}
+            await event.respond("اسم کوتاه برای کار خودکار بفرست (مثلاً `fish`):")
+        elif cmd_str.startswith("auto_tog:"):
+            name = cmd_str.split(":", 1)[1]
+            t = s.tasks.get(name)
+            if t:
+                if not t.get("enabled") and not t.get("chat"):
+                    await event.respond("❌ ابتدا چت/گروه این کار را مشخص کنید.")
+                    return
+                t["enabled"] = not t.get("enabled")
+                save_auto()
+                if t["enabled"]:
+                    s.start_auto(name)
+                else:
+                    s.stop_auto(name)
+                await open_panel_view(event, "auto")
+        elif cmd_str.startswith("auto_del:"):
+            name = cmd_str.split(":", 1)[1]
+            s.stop_auto(name)
+            s.tasks.pop(name, None)
+            save_auto()
+            await open_panel_view(event, "auto")
+        elif cmd_str == "note_add":
+            panel_prompts[uid] = {"mode": "note_add", "data": {}}
+            await event.respond("متن یادداشت جدید را بفرست:")
+        elif cmd_str.startswith("note_del:"):
+            idx = int(cmd_str.split(":", 1)[1])
+            notes = s.extra.get("notes", [])
+            if 0 <= idx < len(notes):
+                notes.pop(idx)
+                save_extra()
+            await open_panel_view(event, "notes")
+        elif cmd_str == "rem_add":
+            panel_prompts[uid] = {"mode": "rem_add", "data": {}}
+            await event.respond("دقیقه و متن را بفرست (مثلاً `15 بررسی سرور`):")
+        elif cmd_str == "sched_add":
+            panel_prompts[uid] = {"mode": "sched_add", "data": {}}
+            await event.respond("ساعت و متن را بفرست (مثلاً `21:30 ارسال گزارش`):")
+        elif cmd_str == "cmd_add":
+            panel_prompts[uid] = {"mode": "cmd_add", "data": {}}
+            await event.respond("نام دستور و متن پاسخ را بفرست (مثلاً `سلام چطوری؟`):")
+        elif cmd_str.startswith("cmd_del:"):
+            cname = cmd_str.split(":", 1)[1]
+            s.extra.get("cmds", {}).pop(cname, None)
+            save_extra()
+            await open_panel_view(event, "cmds")
+        elif cmd_str == "t_date":
+            now = datetime.now(TEHRAN)
+            await event.respond(f"📅 شمسی: **{jalali_str(now)}**\n📅 میلادی: {now.strftime('%Y-%m-%d')}", buttons=panel_tools_buttons(s))
+        elif cmd_str == "t_dice":
+            await event.respond(f"🎲 عدد تاس: **{random.randint(1, 6)}**", buttons=panel_tools_buttons(s))
+        elif cmd_str == "t_roll":
+            await event.respond(f"🎯 عدد شانس (۱ تا ۱۰۰): **{random.randint(1, 100)}**", buttons=panel_tools_buttons(s))
+        elif cmd_str == "t_flip":
+            await event.respond(f"🪙 {random.choice(['شیر', 'خط'])}", buttons=panel_tools_buttons(s))
+        elif cmd_str == "t_calc":
+            panel_prompts[uid] = {"mode": "tool_calc", "data": {}}
+            await event.respond("عبارت ریاضی را بفرست (مثلاً `(2+2)*5`):")
+        elif cmd_str == "t_font":
+            panel_prompts[uid] = {"mode": "tool_font", "data": {}}
+            await event.respond("متن انگلیسی را بفرست:")
+        elif cmd_str == "t_unit":
+            panel_prompts[uid] = {"mode": "tool_unit", "data": {}}
+            await event.respond("فرمت تبدیل واحد را بفرست (مثلاً `10 km mile` یا `36 c f`):")
+        elif cmd_str == "t_qr":
+            panel_prompts[uid] = {"mode": "tool_qr", "data": {}}
+            await event.respond("متن یا لینک موردنظر برای QR را بفرست:")
+        elif cmd_str == "t_tts":
+            panel_prompts[uid] = {"mode": "tool_tts", "data": {}}
+            await event.respond("متن فارسی برای تبدیل به صدا را بفرست:")
+        elif cmd_str == "t_sess":
+            await event.respond(await s.get_sessions_text(), buttons=panel_tools_buttons(s))
+        elif cmd_str == "t_bkp":
+            await s.send_backup_to_saved()
+            await event.respond("✅ بکاپ به پیام‌های ذخیره‌شده فرستاده شد.", buttons=panel_tools_buttons(s))
+        return
+
     if data == b"login":
         await event.answer(); await do_login(event)
     elif data == b"logout":
         await event.answer(); await do_logout(event)
-    elif data == b"buy":
-        await event.answer(); await show_plans(event)
+    elif data in (b"buy", b"buycoins"):
+        await event.answer(); await show_coin_plans(event)
+    elif data == b"cshop":
+        await event.answer(); await show_coin_shop(event)
     elif data == b"trial":
         await event.answer(); await give_trial(event)
     elif data == b"status":
@@ -1465,16 +3923,34 @@ async def on_button(event):
         await event.answer(); await show_clock_panel(event)
     elif data.startswith(b"ck:"):
         await clock_action(event)
-    elif data.startswith(b"plan:"):
-        await event.answer(); await choose_plan(event)
-    elif data.startswith((b"ok:", b"no:")):
-        await admin_decide(event)
+    elif data.startswith(b"cplan:"):
+        await event.answer(); await choose_coin_plan(event)
+    elif data.startswith(b"buyprod:"):
+        await event.answer(); await buy_product_with_coins(event)
+    elif data.startswith((b"cok:", b"cno:")):
+        await admin_decide_coins(event)
     elif data == b"newkey":
         await event.answer()
-        set_appkey(event.sender_id, new_appkey())
-        await event.respond(f"✅ کلید جدید ساخته شد:\n`{get_appkey(event.sender_id)}`\n\nکلید قبلی از کار افتاد.")
-    elif data.startswith(b"otp:"):
-        await handle_otp_keypad(event, bot)
+        set_appkey(uid, new_appkey())
+        await event.respond(f"✅ کلید جدید ساخته شد:\n`{get_appkey(uid)}`")
+    elif data == b"appkey":
+        await event.answer()
+        await on_appkey(event)
+    elif data == b"adm_users":
+        await event.answer()
+        if uid == ADMIN_ID:
+            await on_users(event)
+    elif data == b"adm_agents":
+        await event.answer()
+        if uid == ADMIN_ID:
+            await on_agents(event)
+    elif data == b"adm_backup":
+        await event.answer()
+        if uid == ADMIN_ID:
+            await on_backupall(event)
+    elif data == b"agent_status":
+        await event.answer()
+        await on_agentstatus(event)
 
 
 @bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in pending_pass))
@@ -1491,35 +3967,41 @@ async def on_password(event):
         pass
 
 
-@bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in awaiting_phone_input))
-async def on_phone_input_main(event):
-    await handle_phone_received(event, bot)
-
-
-@bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in pending_receipt))
-async def on_receipt(event):
+@bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in pending_coin_receipt))
+async def on_coin_receipt(event):
     text = event.raw_text or ""
-    if text.startswith("/"):
-        return
-    if not (event.photo or text):
+    if text.startswith("/") or not (event.photo or text):
         return
     uid = event.sender_id
-    i = pending_receipt.pop(uid)
-    p = PLANS[i]
+    i = pending_coin_receipt.pop(uid)
+    packs = get_coin_packs()
+    if i >= len(packs):
+        await event.respond("❌ این بسته دیگر معتبر نیست. دوباره انتخاب کن: /buycoins")
+        return
+    cp = packs[i]
     sender = await event.get_sender()
     uname = f"@{sender.username}" if getattr(sender, "username", None) else "-"
-    await bot.forward_messages(ADMIN_ID, event.message)
-    await bot.send_message(
-        ADMIN_ID,
-        f"🧾 درخواست خرید\n👤 `{uid}` ({uname})\n📦 {p['name']} — {p['price']:,} تومان",
-        buttons=[[Button.inline("✅ تایید", f"ok:{uid}:{i}".encode()),
-                  Button.inline("❌ رد", f"no:{uid}".encode())]])
-    await event.respond("✅ رسیدت برای ادمین رفت. بعد از بررسی خبرت می‌کنم.")
+    try:
+        await bot.forward_messages(ADMIN_ID, event.message)
+        await bot.send_message(
+            ADMIN_ID,
+            f"🪙 درخواست خرید سکه\n👤 `{uid}` ({uname})\n"
+            f"📦 {cp['name']} ({cp['coins']:,} سکه) — {price_text(cp['price'])} تومان",
+            buttons=[
+                [
+                    Button.inline("✅ تایید و واریز سکه", f"cok:{uid}:{i}".encode()),
+                    Button.inline("❌ رد", f"cno:{uid}".encode()),
+                ]
+            ],
+        )
+        await event.respond("✅ رسیدت برای ادمین ارسال شد. بعد از تایید، سکه‌ها به حسابت واریز می‌شوند.")
+    except Exception as e:
+        print("coin receipt forward error:", e)
+        await event.respond("❌ ارسال رسید به ادمین با خطا مواجه شد.")
 
-
-# ---------------- توابع کمکی فروش/لاگین/ساعت ----------------
 
 async def activate(uid, days):
+    uid = int(uid)
     add_days(uid, days)
     if uid in sessions and uid not in selves:
         try:
@@ -1532,44 +4014,310 @@ async def activate(uid, days):
         pass
 
 
-async def show_plans(event):
-    rows = [[Button.inline(f"{p['name']} — {p['price']:,} تومان", f"plan:{i}".encode())]
-            for i, p in enumerate(PLANS)]
-    await event.respond("💳 **خرید اشتراک**\nیکی از پلن‌ها رو انتخاب کن:", buttons=rows)
+async def show_coin_plans(event):
+    uid = event.sender_id
+    packs = get_coin_packs()
+    rows = [
+        [Button.inline(f"🪙 {p['name']} ({p['coins']:,} سکه) — {price_text(p['price'])} تومان", f"cplan:{i}".encode())]
+        for i, p in enumerate(packs)
+    ]
+    rows.append([Button.inline("🛒 رفتن به فروشگاه (خرید با سکه)", b"cshop")])
+    btn_buy = buy_now_button()
+    if btn_buy:
+        rows.append([btn_buy])
+    await event.respond(
+        f"🪙 **خرید سکه VoltNet**\n"
+        f"موجودی فعلی شما: **{coins_text(uid)}**\n\n"
+        "یکی از بسته‌های سکه را انتخاب کن:",
+        buttons=rows,
+    )
 
 
-async def choose_plan(event):
+async def choose_coin_plan(event):
     uid = event.sender_id
     i = int(event.data.decode().split(":")[1])
-    if i >= len(PLANS):
+    packs = get_coin_packs()
+    if i >= len(packs):
         return
-    p = PLANS[i]
-    pending_receipt[uid] = i
+    cp = packs[i]
+    pending_coin_receipt[uid] = i
     await event.respond(
-        f"💳 پلن **{p['name']}**\nمبلغ: **{p['price']:,}** تومان\n\n"
+        f"🪙 بسته **{cp['name']}** ({cp['coins']:,} سکه)\n"
+        f"مبلغ قابل پرداخت: **{price_text(cp['price'])}** تومان\n\n"
         f"کارت‌به‌کارت کن به:\n`{CARD_NUMBER}`\n👤 {CARD_OWNER}\n\n"
-        "📸 بعد از پرداخت، عکس رسید (یا شماره پیگیری) رو همین‌جا بفرست.\nانصراف: /cancel")
+        "📸 بعد از پرداخت، عکس رسید (یا شماره پیگیری) رو همین‌جا بفرست.\nانصراف: /cancel"
+    )
 
 
-async def admin_decide(event):
+async def admin_decide_coins(event):
     if event.sender_id != ADMIN_ID:
         await event.answer("فقط ادمین", alert=True)
         return
     parts = event.data.decode().split(":")
     uid = int(parts[1])
-    if parts[0] == "ok":
-        days = PLANS[int(parts[2])]["days"]
-        await activate(uid, days)
-        await event.edit(f"✅ تایید شد: `{uid}` ← {days} روز")
+    if parts[0] == "cok":
+        packs = get_coin_packs()
+        idx = int(parts[2])
+        if idx >= len(packs):
+            await event.answer("این بسته تغییر کرده یا حذف شده است.", alert=True)
+            return
+        cp = packs[idx]
+        add_coins(uid, cp["coins"])
+        await send_purchase_log(
+            "خرید سکه",
+            uid,
+            f"{cp['name']} ({cp['coins']:,} سکه)",
+            cp["price"],
+            bot_client=bot,
+        )
+        try:
+            await bot.send_message(
+                uid,
+                f"🎉 **{cp['coins']:,} سکه** به حسابت واریز شد!\n"
+                f"🪙 موجودی فعلی: **{coins_text(uid)}**\n"
+                "برای خرید اشتراک سلف یا محصولات دیگر، دکمه «🛒 فروشگاه» را بزن.",
+                buttons=[[Button.inline("🛒 رفتن به فروشگاه", b"cshop")]],
+            )
+        except Exception:
+            pass
+        await event.edit(f"✅ تایید شد: `{uid}` ← +{cp['coins']:,} سکه")
     else:
         try:
-            await bot.send_message(uid, "❌ پرداختت تایید نشد.")
+            await bot.send_message(uid, "❌ رسید خرید سکه تایید نشد. اگر اشتباهی رخ داده با ادمین در تماس باش.")
         except Exception:
             pass
         await event.edit(f"❌ رد شد: `{uid}`")
 
 
+async def show_coin_shop(event):
+    uid = event.sender_id
+    prods = get_shop_products()
+    lines = [
+        "🛒 **فروشگاه VoltNet (پرداخت با سکه)**",
+        f"🪙 موجودی شما: **{coins_text(uid)}**",
+        f"⏳ اشتراک سلف فعلی: **{left_text(uid)}**\n",
+    ]
+    rows = []
+    for i, p in enumerate(prods):
+        desc = f" — {p['desc']}" if p.get("desc") else ""
+        lines.append(f"• **{p['name']}**: `{p['coins']:,} سکه`{desc}")
+        rows.append([Button.inline(f"🛍 خرید {p['name']} ({p['coins']:,} سکه)", f"buyprod:{i}".encode())])
+    rows.append([Button.inline("🪙 شارژ سکه (خرید سکه)", b"buycoins")])
+    await event.respond("\n".join(lines), buttons=rows)
+
+
+async def buy_product_with_coins(event):
+    uid = event.sender_id
+    i = int(event.data.decode().split(":")[1])
+    prods = get_shop_products()
+    if i >= len(prods):
+        return
+    p = prods[i]
+    cost = int(p["coins"])
+    if uid != ADMIN_ID and get_coins(uid) < cost:
+        await event.respond(
+            f"❌ سکه‌ات کافی نیست!\n"
+            f"قیمت **{p['name']}**: `{cost:,} سکه`\n"
+            f"موجودی فعلی تو: **{coins_text(uid)}**",
+            buttons=[[Button.inline("🪙 خرید سکه", b"buycoins")]],
+        )
+        return
+
+    add_coins(uid, -cost)
+    days = int(p.get("days", 0))
+    if days > 0:
+        await activate(uid, days)
+        await send_purchase_log(
+            "خرید اشتراک از فروشگاه سکه",
+            uid,
+            p["name"],
+            f"{cost:,} سکه",
+            bot_client=bot,
+        )
+        await event.respond(
+            f"✅ **{p['name']}** با **{cost:,} سکه** فعال شد!\n"
+            f"⏳ اشتراک باقی‌مانده: **{left_text(uid)}**\n"
+            f"🪙 موجودی باقی‌مانده: **{coins_text(uid)}**"
+        )
+    else:
+        await send_purchase_log(
+            "خرید محصول سفارشی از فروشگاه سکه",
+            uid,
+            p["name"],
+            f"{cost:,} سکه",
+            bot_client=bot,
+        )
+        try:
+            await bot.send_message(
+                ADMIN_ID,
+                f"🛍 **سفارش جدید از فروشگاه سکه**\n"
+                f"👤 کاربر: `{uid}`\n"
+                f"📦 محصول: **{p['name']}**\n"
+                f"🪙 مبلغ کسرشده: `{cost:,} سکه`",
+            )
+        except Exception:
+            pass
+        await event.respond(
+            f"✅ سفارش **{p['name']}** با موفقیت ثبت شد و `{cost:,} سکه` کسر گردید.\n"
+            f"🪙 موجودی باقی‌مانده: **{coins_text(uid)}**\n"
+            "سفارش برای ادمین ارسال شد."
+        )
+
+
+FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+@bot.on(events.NewMessage(func=lambda e: e.is_group and get_game_group() is not None and utils.get_peer_id(e.chat) == get_game_group()))
+async def on_game_group_message(event):
+    raw = (event.raw_text or "").strip().translate(FA_DIGITS)
+    uid = event.sender_id
+    if not uid:
+        return
+
+    if raw == "جدول":
+        await event.reply(await top_coins_text())
+        return
+
+    m_tr = re.match(r"^انتقال\s+(\d+)$", raw)
+    if m_tr:
+        rep = await event.get_reply_message()
+        if not rep or not rep.sender_id:
+            await event.reply("روی پیام کسی که می‌خوای سکه بدی ریپلای کن و بنویس: `انتقال 50`")
+            return
+        to = int(rep.sender_id)
+        amt = int(m_tr.group(1))
+        ok, err = do_transfer(uid, to, amt)
+        if not ok:
+            await event.reply(err)
+            return
+        await event.reply(f"✅ **{amt:,} سکه** منتقل شد.\n🪙 موجودی تو: **{coins_text(uid)}**")
+        return
+
+    if raw == "موجودی":
+        target_uid = uid
+        reply = await event.get_reply_message()
+        if reply and reply.sender_id:
+            r_sender = await reply.get_sender()
+            if r_sender and not getattr(r_sender, "bot", False):
+                target_uid = int(reply.sender_id)
+        try:
+            ent = await bot.get_entity(target_uid)
+            uname = ((getattr(ent, "first_name", "") or "") + " " + (getattr(ent, "last_name", "") or "")).strip() or str(target_uid)
+        except Exception:
+            uname = str(target_uid)
+
+        await event.reply(
+            f"🪪 **{uname}**\n"
+            f"⏳ زمان باقی‌مانده: **{left_text(target_uid)}**\n"
+            f"🪙 سکه باقی‌مانده: **{coins_text(target_uid)}**"
+        )
+        return
+
+    m = re.match(r"^بازی\s+(\d+)$", raw)
+    if m:
+        bet = int(m.group(1))
+        if bet < 1 or bet > 100000:
+            await event.reply("❌ مبلغ بازی باید بین ۱ تا ۱۰۰,۰۰۰ سکه باشد.")
+            return
+        if uid != ADMIN_ID and get_coins(uid) < bet:
+            await event.reply(f"❌ سکه‌ات کافی نیست! موجودی فعلی: **{coins_text(uid)}**")
+            return
+
+        sender = await event.get_sender()
+        creator_name = ((getattr(sender, "first_name", "") or "") + " " + (getattr(sender, "last_name", "") or "")).strip() or str(uid)
+
+        msg = await event.reply(
+            f"🎲 **بازی {bet:,} سکه‌ای**\n"
+            f"👤 سازنده: **{creator_name}**\n"
+            f"⏳ منتظر حریف...",
+            buttons=[
+                [Button.inline("✖️ لغو", f"cg:cancel:{uid}".encode()), Button.inline("➕ پیوستن", f"cg:join:{uid}:{bet}".encode())]
+            ],
+        )
+        active_coin_games[msg.id] = {
+            "creator": uid,
+            "creator_name": creator_name,
+            "bet": bet,
+            "chat_id": event.chat_id,
+            "done": False,
+        }
+
+
+@bot.on(events.CallbackQuery(pattern=r"^cg:"))
+async def on_coin_game_cb(event):
+    data = event.data.decode().split(":")
+    action = data[1]
+    creator_id = int(data[2])
+    clicker_id = event.sender_id
+    game = active_coin_games.get(event.message_id)
+
+    if not game or game.get("done"):
+        await event.answer("این بازی تمام شده یا معتبر نیست.", alert=True)
+        return
+
+    if action == "cancel":
+        if clicker_id not in (creator_id, ADMIN_ID):
+            await event.answer("فقط سازنده بازی می‌تواند آن را لغو کند.", alert=True)
+            return
+        game["done"] = True
+        active_coin_games.pop(event.message_id, None)
+        await event.answer("لغو شد")
+        await event.edit(f"✖️ بازی **{game['bet']:,} سکه‌ای** توسط سازنده لغو شد.", buttons=None)
+        return
+
+    if action == "join":
+        if clicker_id == creator_id:
+            await event.answer("نمی‌توانی با خودت بازی کنی!", alert=True)
+            return
+        bet = game["bet"]
+        if creator_id != ADMIN_ID and get_coins(creator_id) < bet:
+            game["done"] = True
+            active_coin_games.pop(event.message_id, None)
+            await event.answer("سکه سازنده کافی نیست!", alert=True)
+            await event.edit("❌ بازی لغو شد (موجودی سازنده ناکافی بود).", buttons=None)
+            return
+        if clicker_id != ADMIN_ID and get_coins(clicker_id) < bet:
+            await event.answer(f"سکه‌ات برای این بازی ({bet:,} سکه) کافی نیست!", alert=True)
+            return
+
+        game["done"] = True
+        active_coin_games.pop(event.message_id, None)
+        await event.answer("🎲 در حال انداختن تاس...")
+
+        try:
+            j_ent = await bot.get_entity(clicker_id)
+            joiner_name = ((getattr(j_ent, "first_name", "") or "") + " " + (getattr(j_ent, "last_name", "") or "")).strip() or str(clicker_id)
+        except Exception:
+            joiner_name = str(clicker_id)
+
+        d1 = random.randint(1, 6)
+        d2 = random.randint(1, 6)
+        while d1 == d2:
+            d2 = random.randint(1, 6)
+
+        if d1 > d2:
+            win_id, win_name, lose_id, lose_name, win_d, lose_d = (
+                creator_id, game["creator_name"], clicker_id, joiner_name, d1, d2
+            )
+        else:
+            win_id, win_name, lose_id, lose_name, win_d, lose_d = (
+                clicker_id, joiner_name, creator_id, game["creator_name"], d2, d1
+            )
+
+        add_coins(win_id, bet)
+        add_coins(lose_id, -bet)
+
+        await event.edit(
+            f"🏁 **پایان بازی**\n"
+            f"🏆 برنده: **{win_name}** (+{bet:,} سکه)\n"
+            f"💔 بازنده: **{lose_name}** (-{bet:,} سکه)\n"
+            f"🎲 تاس: **{win_d}** در برابر **{lose_d}**",
+            buttons=None,
+        )
+
+
 async def start_agent_bot(agent_uid):
+    agent_uid = int(agent_uid)
     a = agents_cfg.get(agent_uid)
     if not a or not a.get("token"):
         return False
@@ -1584,25 +4332,24 @@ async def start_agent_bot(agent_uid):
         await client.start(bot_token=a["token"])
     except Exception as e:
         print("agent bot start error:", e)
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
         return False
 
     @client.on(events.NewMessage(pattern=r"^/start$", func=lambda e: e.is_private))
     async def a_start(event):
-        rows = [[Button.inline("💳 خرید اشتراک", b"a:buy")],
-                [Button.inline("📊 وضعیت من", b"a:status")],
-                [Button.inline("🔑 ورود به سلف", b"a:login")]]
-        await event.respond("⚡ به ربات سلف خوش اومدی!\nاز اینجا اشتراک بخر و سلفتو بساز.", buttons=rows)
+        rows = [
+            [Button.inline("🪙 خرید سکه", b"a:buy")],
+            [Button.inline("📊 وضعیت من", b"a:status")],
+            [Button.inline("🔑 ورود به سلف", b"a:login")],
+        ]
+        await event.respond("⚡ به ربات سلف خوش اومدی!\nاز اینجا سکه بخر و سلفتو بساز.", buttons=rows)
 
     @client.on(events.NewMessage(pattern=r"^/login$", func=lambda e: e.is_private))
     async def a_login(event):
-        await do_login(event, bot_client=client)
-
-    @client.on(events.NewMessage(pattern=r"^/cancel$", func=lambda e: e.is_private))
-    async def a_cancel(event):
-        uid = event.sender_id
-        agent_pending_receipt.pop(uid, None)
-        await cleanup_phone_login(uid)
-        await event.respond("انصراف داده شد.")
+        await do_login(event)
 
     @client.on(events.NewMessage(pattern=r"^/logout$", func=lambda e: e.is_private))
     async def a_logout(event):
@@ -1612,52 +4359,38 @@ async def start_agent_bot(agent_uid):
     async def a_status(event):
         await show_status(event)
 
-    @client.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in pending_pass))
-    async def a_password(event):
-        text = event.raw_text or ""
-        if text.startswith("/"):
-            return
-        fut = pending_pass.get(event.sender_id)
-        if fut and not fut.done():
-            fut.set_result(text)
-        try:
-            await event.delete()
-        except Exception:
-            pass
-
-    @client.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in awaiting_phone_input))
-    async def a_phone_input(event):
-        await handle_phone_received(event, client)
-
     @client.on(events.CallbackQuery)
     async def a_callback(event):
         data = event.data.decode()
         cfg = agents_cfg.get(agent_uid, {})
+        packs = get_coin_packs()
         if data == "a:buy":
             await event.answer()
-            rows = [[Button.inline(f"{p['name']} — {p['price']:,} تومان", f"a:plan:{i}".encode())]
-                    for i, p in enumerate(PLANS)]
-            await event.respond("💳 یکی از پلن‌ها رو انتخاب کن:", buttons=rows)
+            rows = [
+                [Button.inline(f"🪙 {p['name']} ({p['coins']:,} سکه) — {price_text(p['price'])} تومان", f"a:plan:{i}".encode())]
+                for i, p in enumerate(packs)
+            ]
+            await event.respond("🪙 یکی از بسته‌های سکه رو انتخاب کن:", buttons=rows)
         elif data == "a:status":
             await event.answer(); await show_status(event)
         elif data == "a:login":
-            await event.answer(); await do_login(event, bot_client=client)
-        elif data.startswith("otp:"):
-            await handle_otp_keypad(event, client)
+            await event.answer(); await do_login(event)
         elif data.startswith("a:plan:"):
             await event.answer()
             i = int(data.split(":")[2])
-            if i >= len(PLANS):
+            if i >= len(packs):
                 return
-            p = PLANS[i]
+            p = packs[i]
             agent_pending_receipt[event.sender_id] = {"agent": agent_uid, "plan": i}
             card = cfg.get("card_num") or "— نماینده هنوز شماره کارت نذاشته —"
             owner = cfg.get("card_owner") or "-"
             await event.respond(
-                f"💳 پلن **{p['name']}**\nمبلغ: **{p['price']:,}** تومان\n\n"
+                f"🪙 بسته **{p['name']}** ({p['coins']:,} سکه)\n"
+                f"مبلغ: **{price_text(p['price'])}** تومان\n\n"
                 f"کارت‌به‌کارت کن به:\n`{card}`\n👤 {owner}\n\n"
-                "📸 بعد از پرداخت، عکس رسید رو همین‌جا بفرست.")
-        elif data.startswith("a:ok:") or data.startswith("a:no:"):
+                "📸 بعد از پرداخت، عکس رسید رو همین‌جا بفرست."
+            )
+        elif data.startswith(("a:ok:", "a:no:")):
             if event.sender_id != agent_uid:
                 await event.answer("فقط نماینده", alert=True)
                 return
@@ -1665,15 +4398,29 @@ async def start_agent_bot(agent_uid):
             customer_uid = int(parts[2])
             if parts[1] == "ok":
                 plan_i = int(parts[3])
-                p = PLANS[plan_i]
-                await activate(customer_uid, p["days"])
+                if plan_i >= len(packs):
+                    await event.answer("بسته نامعتبر است.", alert=True)
+                    return
+                p = packs[plan_i]
+                add_coins(customer_uid, p["coins"])
                 cfg.setdefault("sales", []).append({"uid": customer_uid, "amount": p["price"], "ts": time.time()})
                 save_agents()
+                await send_purchase_log(
+                    "خرید سکه (نماینده)",
+                    customer_uid,
+                    f"{p['name']} ({p['coins']:,} سکه)",
+                    p["price"],
+                    bot_client=client,
+                )
                 try:
-                    await client.send_message(customer_uid, f"🎉 اشتراکت فعال شد. باقی‌مانده: {left_text(customer_uid)}")
+                    await client.send_message(
+                        customer_uid,
+                        f"🎉 **{p['coins']:,} سکه** به حسابت واریز شد!\n"
+                        f"🪙 موجودی فعلی: **{coins_text(customer_uid)}**",
+                    )
                 except Exception:
                     pass
-                await event.edit(f"✅ تایید شد: `{customer_uid}`")
+                await event.edit(f"✅ تایید شد: `{customer_uid}` ← +{p['coins']:,} سکه")
             else:
                 try:
                     await client.send_message(customer_uid, "❌ پرداختت تایید نشد.")
@@ -1682,25 +4429,35 @@ async def start_agent_bot(agent_uid):
                 await event.edit(f"❌ رد شد: `{customer_uid}`")
 
     @client.on(events.NewMessage(func=lambda e: (
-        e.is_private and e.sender_id in agent_pending_receipt and
-        agent_pending_receipt[e.sender_id]["agent"] == agent_uid)))
+        e.is_private
+        and e.sender_id in agent_pending_receipt
+        and agent_pending_receipt[e.sender_id]["agent"] == agent_uid
+    )))
     async def a_receipt(event):
         text = event.raw_text or ""
         if text.startswith("/") or not (event.photo or text):
             return
         info = agent_pending_receipt.pop(event.sender_id)
-        p = PLANS[info["plan"]]
+        packs = get_coin_packs()
+        if info["plan"] >= len(packs):
+            return
+        p = packs[info["plan"]]
         try:
             await client.forward_messages(agent_uid, event.message)
             await client.send_message(
                 agent_uid,
-                f"🧾 درخواست خرید از `{event.sender_id}`\nپلن: {p['name']} — {p['price']:,} تومان",
-                buttons=[[Button.inline("✅ تایید", f"a:ok:{event.sender_id}:{info['plan']}".encode()),
-                          Button.inline("❌ رد", f"a:no:{event.sender_id}".encode())]])
+                f"🧾 درخواست خرید سکه از `{event.sender_id}`\nبسته: {p['name']} — {price_text(p['price'])} تومان",
+                buttons=[
+                    [
+                        Button.inline("✅ تایید و واریز سکه", f"a:ok:{event.sender_id}:{info['plan']}".encode()),
+                        Button.inline("❌ رد", f"a:no:{event.sender_id}".encode()),
+                    ]
+                ],
+            )
             await event.respond("✅ رسیدت برای نماینده رفت. منتظر تاییدش باش.")
         except Exception as e:
             print("agent receipt error:", e)
-            await event.respond("❌ یه مشکلی پیش اومد، دوباره امتحان کن.")
+            await event.respond("❌ مشکلی پیش اومد، دوباره امتحان کن.")
 
     agent_clients[agent_uid] = client
     return True
@@ -1711,17 +4468,37 @@ async def give_trial(event):
     if TRIAL_DAYS <= 0:
         return
     if subs.get(uid, {}).get("trial"):
-        await event.respond("🎁 تست رایگان رو قبلاً گرفتی. برای ادامه /buy را بزن.")
+        await event.respond("🎁 تست رایگان رو قبلاً گرفتی. برای ادامه سکه بخر و از فروشگاه اشتراک بگیر.")
         return
     subs.setdefault(uid, {})["trial"] = True
     await activate(uid, TRIAL_DAYS)
+    await send_purchase_log(
+        "دریافت تست رایگان",
+        uid,
+        f"تست رایگان {TRIAL_DAYS} روزه",
+        0,
+        bot_client=bot,
+        is_trial=True,
+    )
     await event.respond("حالا دکمهٔ «🚀 ساخت سلف» رو بزن (یا /login).")
 
 
 async def show_status(event):
     uid = event.sender_id
     run = "🟢 روشن" if uid in selves else "⚪ خاموش"
-    await event.respond(f"📊 اشتراک: {left_text(uid)}\nسلف: {run}\n\nخرید یا تمدید: /buy")
+    btns = [
+        [Button.inline("🪙 خرید سکه", b"buycoins"), Button.inline("🛒 فروشگاه (خرید با سکه)", b"cshop")]
+    ]
+    btn_buy = buy_now_button()
+    if btn_buy:
+        btns.append([btn_buy])
+    await event.respond(
+        f"📊 **وضعیت حساب شما**\n"
+        f"🪙 موجودی سکه: **{coins_text(uid)}**\n"
+        f"⏳ اشتراک سلف: **{left_text(uid)}**\n"
+        f"🤖 وضعیت سلف: {run}",
+        buttons=btns,
+    )
 
 
 def clock_buttons(uid):
@@ -1732,7 +4509,8 @@ def clock_buttons(uid):
     for n in sorted(DIGIT_FONTS):
         row.append(Button.inline(("✅ " if n == cur else "") + fmt_time(now, n), f"ck:f:{n}".encode()))
         if len(row) == 3:
-            rows.append(row); row = []
+            rows.append(row)
+            row = []
     if row:
         rows.append(row)
     return rows
@@ -1743,14 +4521,13 @@ async def show_clock_panel(event, edit=False):
     if uid not in selves:
         await event.respond("اول سلفت رو بساز: /login")
         return
-    text = "⏰ **ساعت کنار اسم**\nفقط فامیلی حسابت عوض می‌شه، هر دقیقه، به وقت تهران."
     if edit:
         try:
-            await event.edit(text, buttons=clock_buttons(uid))
+            await event.edit(CLOCK_TEXT, buttons=clock_buttons(uid))
         except Exception:
             pass
     else:
-        await event.respond(text, buttons=clock_buttons(uid))
+        await event.respond(CLOCK_TEXT, buttons=clock_buttons(uid))
 
 
 async def clock_action(event):
@@ -1770,266 +4547,221 @@ async def clock_action(event):
         await event.answer("✅")
     except Exception as e:
         print("clock panel error:", e)
-        await event.answer("❌ خطا", alert=True)
+        await event.answer("❌ خطا، دوباره امتحان کن", alert=True)
         return
     await show_clock_panel(event, edit=True)
 
 
-# ---------------------------------------------------------------
-#  ورود با شماره تلفن و کیبورد شیشه‌ای کد ورود (بدون QR Code)
-# ---------------------------------------------------------------
-
-def _keypad_view(uid):
-    st = phone_login_states.get(uid) or {}
-    code = st.get("code", "")
-    shown = " ".join(code) if code else "—"
-    rows = [
-        [
-            Button.inline("1️⃣ 1", b"otp:d:1"),
-            Button.inline("2️⃣ 2", b"otp:d:2"),
-            Button.inline("3️⃣ 3", b"otp:d:3"),
-        ],
-        [
-            Button.inline("4️⃣ 4", b"otp:d:4"),
-            Button.inline("5️⃣ 5", b"otp:d:5"),
-            Button.inline("6️⃣ 6", b"otp:d:6"),
-        ],
-        [
-            Button.inline("7️⃣ 7", b"otp:d:7"),
-            Button.inline("8️⃣ 8", b"otp:d:8"),
-            Button.inline("9️⃣ 9", b"otp:d:9"),
-        ],
-        [
-            Button.inline("⌫", b"otp:back"),
-            Button.inline("0️⃣ 0", b"otp:d:0"),
-            Button.inline("✅", b"otp:ok"),
-        ],
-        [
-            Button.inline("کد نیومد؟ دوباره بفرست 🔄", b"otp:resend"),
-        ],
-        [
-            Button.inline("❌ لغو ورود", b"otp:cancel"),
-        ],
+def keypad_buttons():
+    return [
+        [Button.inline("1", b"otp:d:1"), Button.inline("2", b"otp:d:2"), Button.inline("3", b"otp:d:3")],
+        [Button.inline("4", b"otp:d:4"), Button.inline("5", b"otp:d:5"), Button.inline("6", b"otp:d:6")],
+        [Button.inline("7", b"otp:d:7"), Button.inline("8", b"otp:d:8"), Button.inline("9", b"otp:d:9")],
+        [Button.inline("⌫", b"otp:del"), Button.inline("0", b"otp:d:0"), Button.inline("✅", b"otp:ok")],
+        [Button.inline("کد نیومد؟ دوباره بفرست 🔄", b"otp:resend")],
+        [Button.inline("❌ لغو ورود", b"otp:cancel")],
     ]
-    text = (
+
+
+def keypad_text(code_str=""):
+    shown = " ".join(code_str) if code_str else "—"
+    return (
         "🔢 **کد ورود را وارد کنید**\n\n"
         "تلگرام یک کد ورود به حساب شما فرستاد. کد را با دکمه‌های زیر وارد کنید و بعد ✅ را بزنید.\n\n"
         "🔔 کد به تلگرام همین شماره (روی دستگاه دیگر) فرستاده شد — نه اینجا، نه پیامک.\n\n"
-        f"**کد:** `{shown}`\n\n"
+        f"کد: `{shown}`\n\n"
         "🔒 کد اینجا نمایش داده نمی‌شود تا تلگرام حساب شما را محدود نکند."
     )
-    return text, rows
 
 
-async def cleanup_phone_login(uid):
-    awaiting_phone_input.pop(uid, None)
-    st = phone_login_states.pop(uid, None)
-    if st:
-        logging_in.discard(uid)
-        c = st.get("client")
-        if c:
-            try:
-                await c.disconnect()
-            except Exception:
-                pass
-
-
-async def do_login(event, bot_client=None):
-    uid = event.sender_id
-    active_bot = bot_client or bot
-    if uid in selves:
-        await event.respond("✅ سلف تو از قبل روشنه. `.help` را در تلگرام بزن.")
+async def cleanup_phone_login(uid, logout_client=False):
+    st = phone_login_state.pop(uid, None)
+    logging_in.discard(uid)
+    pending_pass.pop(uid, None)
+    if not st:
         return
-    if uid in logging_in or uid in phone_login_states or uid in awaiting_phone_input:
-        await event.respond("⏳ ورود در حال انجامه. برای لغو /cancel بزن.")
+    c = st.get("client")
+    if c:
+        try:
+            if logout_client:
+                await c.log_out()
+        except Exception:
+            pass
+        try:
+            await c.disconnect()
+        except Exception:
+            pass
+
+
+async def finish_login_session(uid, client, reply_target):
+    uid = int(uid)
+    sessions[uid] = client.session.save()
+    await save_sessions()
+    selves[uid] = UserSelf(client, uid)
+    phone_login_state.pop(uid, None)
+    logging_in.discard(uid)
+    await reply_target.respond("🎉 سلفت روشن شد! از «🎛 پنل کنترل سلف» یا `.help` استفاده کن.")
+
+
+async def do_login(event):
+    uid = event.sender_id
+    if uid in selves:
+        await event.respond("✅ سلف تو از قبل روشنه. از «🎛 پنل کنترل سلف» یا `.help` استفاده کن.")
+        return
+    if uid in logging_in or uid in phone_login_state:
+        await event.respond("⏳ ورود در حال انجامه. شماره یا کد رو وارد کن یا /cancel بزن.")
         return
     if not has_sub(uid):
-        await event.respond("🔒 برای ساخت سلف اشتراک لازمه.\n🎁 تست رایگان یا 💳 خرید: /start یا /buy را بزن.")
+        btns = [
+            [Button.inline("🪙 خرید سکه", b"buycoins"), Button.inline("🛒 فروشگاه (خرید با سکه)", b"cshop")]
+        ]
+        btn_buy = buy_now_button()
+        if btn_buy:
+            btns.append([btn_buy])
+        await event.respond(
+            "🔒 برای ساخت سلف اشتراک فعال لازمه.\n"
+            f"🪙 موجودی سکه شما: **{coins_text(uid)}**\n"
+            "از فروشگاه با سکه‌هایت اشتراک بگیر یا تست رایگان رو بزن:",
+            buttons=btns,
+        )
         return
-    if len(selves) >= MAX_USERS:
-        await event.respond("😔 ظرفیت فعلاً پره. بعداً امتحان کن.")
-        return
 
-    awaiting_phone_input[uid] = active_bot
-    await event.respond(
-        "📱 **شماره تلفن حسابت رو با کد کشور بفرست**\n"
-        "مثال: `+989123456789`\n\n"
-        "انصراف: /cancel"
-    )
+    logging_in.add(uid)
+    phone_login_state[uid] = {"step": "phone", "client": None, "phone": "", "phone_code_hash": "", "code": ""}
+    await event.respond("📱 شماره تلفن حسابت را با کد کشور بفرست (مثلاً `+989123456789`):\n\nانصراف: `/cancel`")
 
 
-async def handle_phone_received(event, bot_client):
+@bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in phone_login_state and e.sender_id not in pending_pass))
+async def on_phone_input(event):
     uid = event.sender_id
+    st = phone_login_state.get(uid)
+    if not st or st.get("step") != "phone":
+        return
     raw = (event.raw_text or "").strip()
     if raw.startswith("/"):
         return
 
-    phone = re.sub(r"[\s\-()]", "", raw)
-    if not re.match(r"^\+?\d{7,15}$", phone):
-        await event.respond("❌ شماره معتبر نیست. با کد کشور بفرست (مثل `+989123456789`) یا /cancel بزن.")
-        return
-    if not phone.startswith("+"):
+    phone = re.sub(r"[^\d+]", "", raw)
+    if not phone.startswith("+") and phone.isdigit():
         phone = "+" + phone
+    if not re.match(r"^\+\d{7,15}$", phone):
+        await event.respond("❌ فرمت شماره درست نیست. با کد کشور بفرست (مثل `+989123456789`).")
+        return
 
-    awaiting_phone_input.pop(uid, None)
-    logging_in.add(uid)
-    wait_msg = await event.respond("⏳ در حال ارسال کد ورود به تلگرام…")
     client = TelegramClient(StringSession(), API_ID, API_HASH)
     try:
         await client.connect()
         sent = await client.send_code_request(phone)
-        phone_login_states[uid] = {
-            "client": client,
-            "phone": phone,
-            "phone_code_hash": sent.phone_code_hash,
-            "code": "",
-            "bot_client": bot_client,
-        }
-        try:
-            await wait_msg.delete()
-        except Exception:
-            pass
-        text, buttons = _keypad_view(uid)
-        msg = await bot_client.send_message(event.chat_id, text, buttons=buttons)
-        phone_login_states[uid]["msg_id"] = msg.id
-    except FloodWaitError as e:
-        logging_in.discard(uid)
-        try:
-            await client.disconnect()
-        except Exception:
-            pass
-        await wait_msg.edit(f"⏳ تلگرام محدودیت زمانی (`{e.seconds}` ثانیه) گذاشته. کمی بعد دوباره /login بزن.")
+        st["client"] = client
+        st["phone"] = phone
+        st["phone_code_hash"] = sent.phone_code_hash
+        st["code"] = ""
+        st["step"] = "code"
+        msg = await event.respond(keypad_text(""), buttons=keypad_buttons())
+        st["msg_id"] = msg.id
     except Exception as e:
-        logging_in.discard(uid)
+        print("send_code error:", e)
         try:
             await client.disconnect()
         except Exception:
             pass
-        print("send_code error:", e)
-        await wait_msg.edit("❌ ارسال کد انجام نشد. شماره رو چک کن و دوباره /login بزن.")
+        await cleanup_phone_login(uid, logout_client=False)
+        await event.respond(f"❌ ارسال کد انجام نشد: {e}\nدوباره تلاش کن.")
 
 
-async def _finish_phone_login(uid, client, bot_client, chat_id, msg_id=None):
-    sessions[uid] = client.session.save()
-    save_sessions()
-    selves[uid] = UserSelf(client, uid)
-    phone_login_states.pop(uid, None)
-    logging_in.discard(uid)
-    if msg_id:
-        try:
-            await bot_client.edit_message(chat_id, msg_id, "✅ کد تایید شد!", buttons=None)
-        except Exception:
-            pass
-    await bot_client.send_message(chat_id, "🎉 سلفت روشن شد! در تلگرام بنویس `.help`")
-
-
-async def handle_otp_keypad(event, bot_client):
+@bot.on(events.CallbackQuery(pattern=r"^otp:"))
+async def on_otp_keypad(event):
     uid = event.sender_id
-    st = phone_login_states.get(uid)
-    if not st:
-        await event.answer("نشست ورود منقضی شده. دوباره /login بزن.", alert=True)
+    st = phone_login_state.get(uid)
+    if not st or st.get("step") != "code":
+        await event.answer("نشست ورود فعال نیست.", alert=True)
         return
 
-    parts = event.data.decode().split(":")
-    action = parts[1]
+    action = event.data.decode()
+    code = st.get("code", "")
 
-    if action == "d":
-        digit = parts[2]
-        if len(st["code"]) < 8:
-            st["code"] += digit
+    if action.startswith("otp:d:"):
+        digit = action.split(":")[2]
+        if len(code) < 8:
+            code += digit
+            st["code"] = code
         await event.answer()
-        text, buttons = _keypad_view(uid)
         try:
-            await event.edit(text, buttons=buttons)
+            await event.edit(keypad_text(code), buttons=keypad_buttons())
         except Exception:
             pass
+        return
 
-    elif action == "back":
-        if st["code"]:
-            st["code"] = st["code"][:-1]
+    if action == "otp:del":
+        st["code"] = code[:-1]
         await event.answer()
-        text, buttons = _keypad_view(uid)
         try:
-            await event.edit(text, buttons=buttons)
+            await event.edit(keypad_text(st["code"]), buttons=keypad_buttons())
         except Exception:
             pass
+        return
 
-    elif action == "resend":
+    if action == "otp:cancel":
+        await event.answer("لغو شد")
+        await cleanup_phone_login(uid, logout_client=False)
         try:
-            sent = await st["client"].send_code_request(st["phone"])
+            await event.edit("❌ ورود لغو شد.")
+        except Exception:
+            pass
+        return
+
+    if action == "otp:resend":
+        client = st.get("client")
+        try:
+            sent = await client.send_code_request(st["phone"])
             st["phone_code_hash"] = sent.phone_code_hash
             st["code"] = ""
-            await event.answer("🔄 کد جدید فرستاده شد.", alert=True)
-            text, buttons = _keypad_view(uid)
-            await event.edit(text, buttons=buttons)
-        except FloodWaitError as e:
-            await event.answer(f"⏳ {e.seconds} ثانیه صبر کن.", alert=True)
+            await event.answer("کد جدید ارسال شد ✅", alert=True)
+            await event.edit(keypad_text(""), buttons=keypad_buttons())
         except Exception as e:
-            print("resend code error:", e)
-            await event.answer("❌ خطا در ارسال مجدد کد.", alert=True)
+            await event.answer(f"خطا: {e}", alert=True)
+        return
 
-    elif action == "cancel":
-        await cleanup_phone_login(uid)
-        await event.answer("لغو شد.")
-        try:
-            await event.edit("❌ ورود لغو شد.", buttons=None)
-        except Exception:
-            pass
-
-    elif action == "ok":
-        code = st["code"].strip()
+    if action == "otp:ok":
         if not code:
-            await event.answer("اول کد را با دکمه‌ها وارد کن.", alert=True)
+            await event.answer("ابتدا کد را وارد کنید.", alert=True)
             return
-        await event.answer("⏳ در حال بررسی کد…")
-        client = st["client"]
-        msg_id = st.get("msg_id")
+        await event.answer("در حال بررسی کد…")
+        client = st.get("client")
         try:
             await client.sign_in(phone=st["phone"], code=code, phone_code_hash=st["phone_code_hash"])
-            await _finish_phone_login(uid, client, bot_client, event.chat_id, msg_id)
+            await finish_login_session(uid, client, event)
         except SessionPasswordNeededError:
-            phone_login_states.pop(uid, None)
-            try:
-                await event.edit("🔑 رمز دومرحله‌ای حسابت رو بفرست. بعد از دریافت، پیامت پاک می‌شه.", buttons=None)
-            except Exception:
-                pass
+            st["step"] = "2fa"
             fut = asyncio.get_event_loop().create_future()
             pending_pass[uid] = fut
+            await event.respond("🔑 رمز دومرحله‌ای (2FA) حسابت را بفرست. بعد از دریافت، پیامت پاک می‌شه.")
             try:
                 pw = await asyncio.wait_for(fut, 120)
-                await client.sign_in(password=pw)
-                await _finish_phone_login(uid, client, bot_client, event.chat_id, None)
             except asyncio.TimeoutError:
-                logging_in.discard(uid)
-                try:
-                    await client.disconnect()
-                except Exception:
-                    pass
-                await bot_client.send_message(event.chat_id, "⌛ زمان تموم شد. دوباره /login بزن.")
-            except Exception as e:
-                logging_in.discard(uid)
-                try:
-                    await client.disconnect()
-                except Exception:
-                    pass
-                print("2fa login error:", e)
-                await bot_client.send_message(event.chat_id, "❌ رمز دومرحله‌ای اشتباه بود. دوباره /login بزن.")
+                await cleanup_phone_login(uid, logout_client=False)
+                await event.respond("⌛ زمان وارد کردن رمز دومرحله‌ای تموم شد. دوباره شروع کن.")
+                return
             finally:
                 pending_pass.pop(uid, None)
+            try:
+                await client.sign_in(password=pw)
+                await finish_login_session(uid, client, event)
+            except Exception as e:
+                await cleanup_phone_login(uid, logout_client=False)
+                await event.respond(f"❌ رمز دومرحله‌ای اشتباه بود یا خطا رخ داد: {e}")
         except Exception as e:
             st["code"] = ""
-            print("sign_in code error:", e)
-            await event.answer("❌ کد اشتباه یا منقضی شده.", alert=True)
-            text, buttons = _keypad_view(uid)
             try:
-                await event.edit(text, buttons=buttons)
+                await event.edit(keypad_text(""), buttons=keypad_buttons())
             except Exception:
                 pass
+            await event.respond(f"❌ کد اشتباه بود یا منقضی شده: {e}\nدوباره کد را وارد کن یا «کد نیومد؟ دوباره بفرست 🔄» را بزن.")
 
 
 async def do_logout(event):
     uid = event.sender_id
-    await cleanup_phone_login(uid)
+    await cleanup_phone_login(uid, logout_client=False)
     s = selves.pop(uid, None)
     if not s:
         if uid in sessions:
@@ -2037,9 +4769,10 @@ async def do_logout(event):
                 c = TelegramClient(StringSession(sessions[uid]), API_ID, API_HASH)
                 await c.connect()
                 await c.log_out()
+                await c.disconnect()
             except Exception as e:
                 print("logout error:", e)
-            sessions.pop(uid, None); save_sessions()
+            sessions.pop(uid, None); await save_sessions()
             auto_cfg.pop(uid, None); save_auto()
             clock_cfg.pop(uid, None); save_clock()
             await event.respond("🗑 سلف تو کامل حذف شد.")
@@ -2049,73 +4782,111 @@ async def do_logout(event):
     try:
         if s.clock_cfg.get("enabled"):
             await s.c(functions.account.UpdateProfileRequest(last_name=s.clock_cfg.get("base", "")))
+        if s.extra.get("bio_clock", {}).get("enabled"):
+            await s.c(functions.account.UpdateProfileRequest(about=s.extra["bio_clock"].get("base", "")[:70]))
         await s.c.log_out()
     except Exception as e:
         print("logout error:", e)
     await s.stop()
-    sessions.pop(uid, None); save_sessions()
+    sessions.pop(uid, None); await save_sessions()
     auto_cfg.pop(uid, None); save_auto()
     clock_cfg.pop(uid, None); save_clock()
     await event.respond("🗑 سلف تو کامل حذف شد.")
 
 
 async def expiry_watcher():
-    while True:
-        await asyncio.sleep(600)
-        now = time.time()
-        for uid in list(selves):
-            if uid == ADMIN_ID:
-                continue
-            s = subs.get(uid, {})
-            exp = s.get("expires", 0)
+    try:
+        while True:
+            await asyncio.sleep(600)
+            now = time.time()
+            for uid in list(selves):
+                if uid == ADMIN_ID:
+                    continue
+                s = subs.get(uid, {})
+                exp = float(s.get("expires", 0) or 0)
+                try:
+                    if exp <= now:
+                        await selves.pop(uid).stop()
+                        btns = [[Button.inline("🛒 تمدید با سکه", b"cshop")]]
+                        btn_buy = buy_now_button()
+                        if btn_buy:
+                            btns.append([btn_buy])
+                        await bot.send_message(uid, "⌛ اشتراکت تموم شد و سلف خاموش شد.\nتمدید با سکه: /shop", buttons=btns)
+                    elif exp - now < 86400 and not s.get("warned"):
+                        s["warned"] = True
+                        save_subs()
+                        btns = [[Button.inline("🛒 تمدید با سکه", b"cshop")]]
+                        btn_buy = buy_now_button()
+                        if btn_buy:
+                            btns.append([btn_buy])
+                        await bot.send_message(uid, "⏰ کمتر از ۱ روز تا پایان اشتراکت مونده. تمدید با سکه: /shop", buttons=btns)
+                except Exception as e:
+                    print("watcher error:", e)
+
+            for uid, a in list(agents_cfg.items()):
+                if not a.get("enabled"):
+                    continue
+                exp = float(a.get("expires", 0) or 0)
+                try:
+                    if exp <= now:
+                        a["enabled"] = False
+                        save_agents()
+                        c = agent_clients.pop(uid, None)
+                        if c:
+                            try:
+                                await c.disconnect()
+                            except Exception:
+                                pass
+                        await bot.send_message(uid, "⌛ نمایندگیت تموم شد و ربات نمایندگیت خاموش شد.")
+                    elif exp - now < 86400 and not a.get("warned"):
+                        a["warned"] = True
+                        save_agents()
+                        await bot.send_message(uid, "⏰ کمتر از ۱ روز تا پایان نمایندگیت مونده.")
+                except Exception as e:
+                    print("agent watcher error:", e)
+    except asyncio.CancelledError:
+        return
+
+
+async def auto_backup_loop():
+    if AUTO_BACKUP_HOURS <= 0 or not ADMIN_ID:
+        return
+    try:
+        await asyncio.sleep(120)
+        while True:
             try:
-                if exp <= now:
-                    await selves.pop(uid).stop()
-                    await bot.send_message(uid, "⌛ اشتراکت تموم شد و سلف خاموش شد.\nتمدید: /buy")
-                elif exp - now < 86400 and not s.get("warned"):
-                    s["warned"] = True
-                    save_subs()
-                    await bot.send_message(uid, "⏰ کمتر از ۱ روز تا پایان اشتراکت مونده. تمدید: /buy")
+                data = build_full_backup_payload()
+                buf = io.BytesIO(json.dumps(data, ensure_ascii=False, indent=2, default=str).encode())
+                buf.name = f"voltnet_auto_backup_{int(time.time())}.json"
+                await bot.send_file(ADMIN_ID, buf, caption="🗄 بکاپ خودکار VoltNet")
             except Exception as e:
-                print("watcher error:", e)
-
-        for uid, a in list(agents_cfg.items()):
-            if not a.get("enabled"):
-                continue
-            exp = a.get("expires", 0)
-            try:
-                if exp <= now:
-                    a["enabled"] = False
-                    save_agents()
-                    c = agent_clients.pop(uid, None)
-                    if c:
-                        try:
-                            await c.disconnect()
-                        except Exception:
-                            pass
-                    await bot.send_message(uid, "⌛ نمایندگیت تموم شد و ربات نمایندگیت خاموش شد.\nتمدید رو از ادمین بخواه.")
-                elif exp - now < 86400 and not a.get("warned"):
-                    a["warned"] = True
-                    save_agents()
-                    await bot.send_message(uid, "⏰ کمتر از ۱ روز تا پایان نمایندگیت مونده.")
-            except Exception as e:
-                print("agent watcher error:", e)
+                print("auto backup error:", e)
+            await asyncio.sleep(AUTO_BACKUP_HOURS * 3600)
+    except asyncio.CancelledError:
+        return
 
 
-# ---------------------------------------------------------------
-#  مینی‌اپ — یک API کوچک HTTP که miniapp.html ازش می‌خونه
-#  (احراز هویت واقعی initData تلگرام در مرحلهٔ بعد اضافه می‌شه؛
-#   فعلاً فقط برای اتصال محلی/تست است و نباید به‌تنهایی عمومی منتشر بشه)
-# ---------------------------------------------------------------
+def _resolve_uid(request, body=None):
+    if body and body.get("uid") is not None:
+        try:
+            return int(body.get("uid"))
+        except (ValueError, TypeError):
+            return 0
+    try:
+        return int(request.query.get("uid", "0"))
+    except (ValueError, TypeError):
+        return 0
+
 
 async def api_status(request):
-    try:
-        uid = int(request.query.get("uid", "0"))
-    except ValueError:
-        return web.json_response({"error": "bad uid"}, status=400)
+    uid = _resolve_uid(request)
     s = selves.get(uid)
     if not s:
-        return web.json_response({"logged_in": False, "sub_left": left_text(uid) if uid in subs else None})
+        return web.json_response({
+            "logged_in": False,
+            "coins": get_coins(uid),
+            "sub_left": left_text(uid) if uid in subs else None,
+        })
     data = await s.status_dict()
     data["logged_in"] = True
     data["sub_left"] = left_text(uid)
@@ -2124,7 +4895,7 @@ async def api_status(request):
 
 async def api_toggle_clock(request):
     body = await request.json()
-    uid = int(body.get("uid", 0))
+    uid = _resolve_uid(request, body)
     s = selves.get(uid)
     if not s:
         return web.json_response({"error": "no self"}, status=404)
@@ -2139,7 +4910,7 @@ async def api_toggle_clock(request):
 
 async def api_toggle_afk(request):
     body = await request.json()
-    uid = int(body.get("uid", 0))
+    uid = _resolve_uid(request, body)
     s = selves.get(uid)
     if not s:
         return web.json_response({"error": "no self"}, status=404)
@@ -2152,9 +4923,166 @@ async def api_toggle_afk(request):
     return web.json_response({"ok": True})
 
 
-# ---------------------------------------------------------------
-#  API مخصوص برنامهٔ اندروید — ورود با «کلید»، نه با آیدی خام
-# ---------------------------------------------------------------
+async def api_miniapp_status(request):
+    uid = _resolve_uid(request)
+    if not uid:
+        return web.json_response({"error": "missing_uid"}, status=400)
+    s = selves.get(uid)
+    if not s:
+        return web.json_response({
+            "uid": uid,
+            "coins": get_coins(uid),
+            "logged_in": False,
+            "has_session": uid in sessions,
+            "has_sub": has_sub(uid),
+            "sub_left": left_text(uid),
+            "clock": clock_cfg.get(uid, {"enabled": False, "font": 1, "base": ""}),
+            "afk": False,
+            "afk_text": "",
+            "tasks": auto_cfg.get(uid, {}),
+            "notes": get_extra(uid).get("notes", []),
+            "cmds": get_extra(uid).get("cmds", {}),
+            "unlimited_users": True,
+            "active_users": len(selves),
+        })
+    data = await s.status_dict()
+    data["uid"] = uid
+    data["logged_in"] = True
+    data["has_session"] = uid in sessions
+    data["has_sub"] = has_sub(uid)
+    data["sub_left"] = left_text(uid)
+    data["notes"] = s.extra.get("notes", [])
+    data["cmds"] = s.extra.get("cmds", {})
+    data["unlimited_users"] = True
+    data["active_users"] = len(selves)
+    return web.json_response(data)
+
+
+async def api_miniapp_auto(request):
+    body = await request.json()
+    uid = _resolve_uid(request, body)
+    s = selves.get(uid)
+    if not s:
+        return web.json_response({"error": "no_self", "message": "سلف شما روشن نیست."}, status=404)
+
+    action = body.get("action")
+    name = (body.get("name") or "").strip().lower()
+
+    if action == "set":
+        text = (body.get("text") or "").strip()
+        every = max(60, int(body.get("every", 600)))
+        chat_raw = str(body.get("chat") or "").strip()
+        if not name or not text:
+            return web.json_response({"error": "bad_params"}, status=400)
+        chat_val = s.tasks.get(name, {}).get("chat")
+        if chat_raw:
+            target = re.sub(r"^(https?://)?t\.me/", "", chat_raw).lstrip("@")
+            try:
+                ent = await s.c.get_entity(int(target) if target.lstrip("-").isdigit() else target)
+                chat_val = utils.get_peer_id(ent)
+            except Exception:
+                return web.json_response({"error": "chat_not_found", "message": "چت/گروه پیدا نشد."}, status=400)
+        s.tasks[name] = {
+            "text": text,
+            "every": every,
+            "chat": chat_val,
+            "enabled": bool(body.get("enabled", False)) and bool(chat_val),
+        }
+        save_auto()
+        if s.tasks[name]["enabled"]:
+            s.start_auto(name)
+        else:
+            s.stop_auto(name)
+        return web.json_response({"ok": True, "tasks": s.tasks})
+
+    if action == "toggle":
+        t = s.tasks.get(name)
+        if not t:
+            return web.json_response({"error": "not_found"}, status=404)
+        enable = bool(body.get("enabled"))
+        if enable and not t.get("chat"):
+            return web.json_response({"error": "no_chat", "message": "ابتدا چت/گروه را مشخص کنید."}, status=400)
+        t["enabled"] = enable
+        save_auto()
+        if enable:
+            s.start_auto(name)
+        else:
+            s.stop_auto(name)
+        return web.json_response({"ok": True, "tasks": s.tasks})
+
+    if action == "del":
+        s.stop_auto(name)
+        s.tasks.pop(name, None)
+        save_auto()
+        return web.json_response({"ok": True, "tasks": s.tasks})
+
+    return web.json_response({"error": "unknown_action"}, status=400)
+
+
+async def api_miniapp_tool(request):
+    body = await request.json()
+    uid = _resolve_uid(request, body)
+    s = selves.get(uid)
+    if not s:
+        return web.json_response({"error": "no_self", "message": "ابتدا سلف را روشن کنید."}, status=404)
+
+    tool = body.get("tool")
+    payload = body.get("payload")
+
+    if tool == "calc":
+        try:
+            res = safe_eval(ast.parse(str(payload or ""), mode="eval"))
+            return web.json_response({"ok": True, "result": str(res)})
+        except Exception:
+            return web.json_response({"ok": False, "error": "عبارت ریاضی نامعتبر است."}, status=400)
+
+    if tool == "font":
+        txt = str(payload or "").strip()
+        if not txt:
+            return web.json_response({"ok": False, "error": "متن انگلیسی وارد کنید."}, status=400)
+        return web.json_response({"ok": True, "variants": [make_font(txt, u, l) for u, l in FONTS]})
+
+    if tool == "dice":
+        return web.json_response({"ok": True, "result": f"🎲 تاس: {random.randint(1, 6)}"})
+
+    if tool == "roll":
+        n = int(payload) if str(payload or "").isdigit() and 1 <= int(str(payload)) <= 1000 else 100
+        return web.json_response({"ok": True, "result": f"🎯 شانس (۱ تا {n}): {random.randint(1, n)}"})
+
+    if tool == "flip":
+        return web.json_response({"ok": True, "result": f"🪙 {random.choice(['شیر', 'خط'])}"})
+
+    if tool == "unit":
+        try:
+            parts = str(payload or "").split()
+            val, f_u, t_u = float(parts[0]), parts[1], parts[2]
+            res = convert_unit(val, f_u, t_u)
+            return web.json_response({"ok": True, "result": f"{val} {f_u} = {round(res, 4)} {t_u}"})
+        except Exception:
+            return web.json_response({"ok": False, "error": "فرمت درست: 10 km mile یا 36 c f"}, status=400)
+
+    if tool == "note_add":
+        txt = str(payload or "").strip()
+        if not txt:
+            return web.json_response({"ok": False, "error": "متن یادداشت خالی است."}, status=400)
+        s.extra.setdefault("notes", []).append(txt)
+        save_extra()
+        return web.json_response({"ok": True, "notes": s.extra["notes"]})
+
+    if tool == "note_del":
+        try:
+            idx = int(payload) - 1
+        except (ValueError, TypeError):
+            idx = -1
+        notes = s.extra.setdefault("notes", [])
+        if 0 <= idx < len(notes):
+            notes.pop(idx)
+            save_extra()
+            return web.json_response({"ok": True, "notes": notes})
+        return web.json_response({"ok": False, "error": "شماره نامعتبر است."}, status=400)
+
+    return web.json_response({"error": "unknown_tool"}, status=400)
+
 
 async def api_app_login(request):
     body = await request.json()
@@ -2170,6 +5098,7 @@ async def api_app_login(request):
     data = await s.status_dict() if s else {}
     data["logged_in"] = uid in selves
     data["sub_left"] = left_text(uid)
+    data["coins"] = get_coins(uid)
     return web.json_response(data)
 
 
@@ -2206,8 +5135,6 @@ async def api_app_action(request):
 
 @web.middleware
 async def cors_middleware(request, handler):
-    # مینی‌اپ معمولاً رو یه دامنهٔ دیگه (مثل GitHub Pages) هاست می‌شه، نه رو همین سرور؛
-    # بدون این هدرها مرورگر درخواست‌های fetch رو مسدود می‌کنه و صفحه هیچ‌وقت لود نمی‌شه.
     if request.method == "OPTIONS":
         resp = web.Response()
     else:
@@ -2217,7 +5144,7 @@ async def cors_middleware(request, handler):
             resp = e
     resp.headers["Access-Control-Allow-Origin"] = "*"
     resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Telegram-Init-Data"
     return resp
 
 
@@ -2240,48 +5167,59 @@ async def api_game_play(request):
     if win:
         entry["wins"] += 1
     save_leaderboard()
-    return web.json_response({"result": val, "win": win, "wins": entry["wins"], "plays": entry["plays"]})
+    return web.json_response({"val": val, "win": win, "stats": entry})
 
 
 async def api_leaderboard(request):
-    top = sorted(
-        ({"name": v["name"], "wins": v["wins"], "plays": v["plays"]} for v in leaderboard.values()),
-        key=lambda x: (-x["wins"], x["plays"]))[:10]
+    top = sorted(leaderboard.values(), key=lambda x: (-x.get("wins", 0), -x.get("plays", 0)))[:10]
     return web.json_response({"top": top})
 
 
+def _miniapp_html_content():
+    if os.path.exists(MINIAPP_PATH):
+        try:
+            with open(MINIAPP_PATH, "r", encoding="utf-8") as f:
+                content = f.read()
+                if content.strip():
+                    return content
+        except Exception:
+            pass
+    return EMBEDDED_MINIAPP_HTML
+
+
 async def serve_miniapp(request):
-    if not os.path.exists(MINIAPP_PATH):
-        return web.Response(text="miniapp.html پیدا نشد؛ باید کنار voltnet.py باشه.", status=404)
-    return web.FileResponse(MINIAPP_PATH)
+    return web.Response(text=_miniapp_html_content(), content_type="text/html")
 
 
-async def start_http_server():
-    if web is None:
-        print("⚠️ aiohttp نصب نیست؛ API مینی‌اپ غیرفعاله (pip install aiohttp)")
+async def start_http():
+    if not web:
+        print("aiohttp نصب نیست؛ سرور HTTP روشن نشد")
         return
     app = web.Application(middlewares=[cors_middleware])
     app.router.add_get("/", serve_miniapp)
-    app.router.add_get("/app", serve_miniapp)
+    app.router.add_get("/miniapp", serve_miniapp)
+    app.router.add_get("/miniapp.html", serve_miniapp)
     app.router.add_get("/api/status", api_status)
     app.router.add_post("/api/clock", api_toggle_clock)
     app.router.add_post("/api/afk", api_toggle_afk)
+    app.router.add_get("/api/miniapp/status", api_miniapp_status)
+    app.router.add_post("/api/miniapp/auto", api_miniapp_auto)
+    app.router.add_post("/api/miniapp/tool", api_miniapp_tool)
     app.router.add_post("/api/app/login", api_app_login)
     app.router.add_post("/api/app/action", api_app_action)
-    app.router.add_post("/api/game", api_game_play)
+    app.router.add_post("/api/game/play", api_game_play)
     app.router.add_get("/api/leaderboard", api_leaderboard)
-    app.router.add_route("OPTIONS", "/{tail:.*}", lambda r: web.Response())
-    app.router.add_get("/health", lambda r: web.Response(text="ok"))
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", HTTP_PORT)
     await site.start()
-    print(f"✅ API مینی‌اپ روی پورت {HTTP_PORT} بالا اومد")
+    print(f"🌐 سرور مینی‌اپ و API روی پورت {HTTP_PORT} روشن شد")
 
-
-# ---------------------------------------------------------------
 
 async def main():
+    if not API_HASH or API_HASH == "put_your_api_hash_here" or not BOT_TOKEN or BOT_TOKEN == "put_bot_token_here":
+        raise RuntimeError("لطفاً API_ID، API_HASH و BOT_TOKEN را در Environment Variables تنظیم کنید.")
+
     sessions.update(_load(SESSIONS_FILE))
     subs.update(_load(SUBS_FILE))
     auto_cfg.update(_load(AUTO_FILE))
@@ -2289,19 +5227,36 @@ async def main():
     extra_cfg.update(_load(EXTRA_FILE))
     agents_cfg.update(_load(AGENTS_FILE))
     leaderboard.update(_load(LEADER_FILE))
+    appkeys.clear()
     appkeys.update(load_appkeys())
+    for k_str, u_id in list(appkeys.items()):
+        get_extra(u_id)["appkey"] = k_str
+    for u_id, ex in extra_cfg.items():
+        if isinstance(ex, dict) and ex.get("appkey"):
+            appkeys[ex["appkey"]] = int(u_id)
+    sys_cfg.clear()
+    sys_cfg.update(load_sys_cfg())
+    get_coin_packs()
+    get_shop_products()
+    game_coins.clear()
+    game_coins.update(load_game_coins())
+    load_plus_data()
 
     await bot.start(bot_token=BOT_TOKEN)
+    await start_http()
     await load_all()
-    await start_http_server()
-    bot.loop.create_task(expiry_watcher())
+
     for uid, a in list(agents_cfg.items()):
         if a.get("enabled") and a.get("token") and is_active_agent(uid):
             try:
-                await start_agent_bot(uid)
+                ok = await start_agent_bot(uid)
+                print(f"ربات نماینده {uid}:", "روشن" if ok else "خطا")
             except Exception as e:
-                print("agent bot restart error:", uid, e)
-    print("✅ VoltNet Self روشن شد. در تلگرام به ربات خودت /start بزن.")
+                print("agent startup error:", uid, e)
+
+    asyncio.create_task(expiry_watcher())
+    asyncio.create_task(auto_backup_loop())
+    print("🚀 VoltNet Self روشن شد.")
     await bot.run_until_disconnected()
 
 
