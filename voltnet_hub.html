@@ -6,21 +6,6 @@
   <title>VoltNet Hub</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    :root {
-      --bg: #04060c;
-      --surface: rgba(13, 20, 40, 0.78);
-      --surface-2: rgba(21, 31, 58, 0.72);
-      --line: rgba(148, 163, 184, 0.18);
-      --cyan: #38bdf8;
-      --ice: #e0f2fe;
-      --purple: #a855f7;
-      --pink: #ec4899;
-      --ok: #22c55e;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --r: 22px;
-    }
-
     * {
       box-sizing: border-box;
       font-family: Vazirmatn, "Vazir", system-ui, -apple-system, sans-serif;
@@ -30,256 +15,95 @@
     body {
       margin: 0;
       min-height: 100vh;
-      color: var(--text);
-      background: var(--bg);
-      padding: 14px 14px 104px;
+      background: #050811;
+      color: #f8fafc;
+      padding: 14px 14px 96px;
       overflow-x: hidden;
-      position: relative;
     }
 
     /* اسپلش ورودی V */
-    .v-splash {
+    #splash {
       position: fixed;
       inset: 0;
-      z-index: 90;
-      display: grid;
-      place-items: center;
-      background:
-        radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.24), transparent 48%),
-        radial-gradient(circle at 50% 58%, rgba(168, 85, 247, 0.26), transparent 54%),
-        #03050a;
-      transition: opacity 0.45s ease, visibility 0.45s ease;
+      z-index: 999;
+      background: radial-gradient(circle at center, #132247 0%, #050811 72%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      transition: opacity 0.35s ease, visibility 0.35s ease;
     }
 
-    .v-splash.hide {
+    #splash.done {
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
     }
 
-    .v-stage {
+    .v-box {
+      width: 110px;
+      height: 110px;
+      border-radius: 28px;
       display: flex;
-      flex-direction: column;
       align-items: center;
-      gap: 14px;
-    }
-
-    .v-core-wrap {
-      position: relative;
-      width: 150px;
-      height: 150px;
-      display: grid;
-      place-items: center;
-    }
-
-    .v-halo {
-      position: absolute;
-      inset: 0;
-      border-radius: 42px;
-      border: 2px solid rgba(56, 189, 248, 0.6);
-      box-shadow: 0 0 28px rgba(56, 189, 248, 0.35), inset 0 0 22px rgba(168, 85, 247, 0.28);
-      animation: haloSpin 3.2s linear infinite;
-    }
-
-    .v-halo-outer {
-      position: absolute;
-      inset: -14px;
-      border-radius: 50px;
-      border: 1.5px dashed rgba(168, 85, 247, 0.55);
-      animation: haloSpinRev 5s linear infinite;
-    }
-
-    .v-mark {
-      position: relative;
-      z-index: 2;
-      font-size: 84px;
+      justify-content: center;
+      font-size: 64px;
       font-weight: 900;
-      line-height: 1;
-      background: linear-gradient(135deg, #ffffff 10%, var(--cyan) 55%, var(--purple) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      filter: drop-shadow(0 0 24px rgba(56, 189, 248, 0.5));
-      animation: vEnter 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+      color: #fff;
+      background: linear-gradient(135deg, #0284c7, #9333ea);
+      box-shadow: 0 0 35px rgba(56, 189, 248, 0.5);
+      animation: vZoom 0.7s ease forwards, vFloat 2s ease-in-out 0.7s infinite alternate;
     }
 
-    .v-bar {
-      width: 150px;
-      height: 3px;
-      border-radius: 999px;
-      background: linear-gradient(90deg, transparent, var(--cyan), var(--purple), transparent);
-      animation: barPulse 1.3s ease-in-out infinite alternate;
-    }
-
-    .v-label {
-      font-size: 15px;
-      font-weight: 900;
+    .v-txt {
+      font-size: 16px;
+      font-weight: 800;
       letter-spacing: 2px;
-      color: var(--ice);
+      color: #bae6fd;
     }
 
-    .v-skip {
-      border: 1px solid rgba(148, 163, 184, 0.3);
-      background: rgba(15, 23, 42, 0.8);
-      color: var(--text);
-      padding: 6px 14px;
+    .v-btn {
+      padding: 7px 16px;
       border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: #0f172a;
+      color: #e2e8f0;
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
     }
 
-    @keyframes vEnter {
-      from { opacity: 0; transform: scale(0.45) translateY(18px); }
-      to { opacity: 1; transform: scale(1) translateY(0); }
+    @keyframes vZoom {
+      0% { transform: scale(0.3) rotate(-12deg); opacity: 0; }
+      100% { transform: scale(1) rotate(0deg); opacity: 1; }
     }
 
-    @keyframes haloSpin {
-      to { transform: rotate(360deg); }
+    @keyframes vFloat {
+      0% { transform: translateY(0px); }
+      100% { transform: translateY(-8px); }
     }
 
-    @keyframes haloSpinRev {
-      to { transform: rotate(-360deg); }
-    }
-
-    @keyframes barPulse {
-      from { transform: scaleX(0.6); opacity: 0.6; }
-      to { transform: scaleX(1.1); opacity: 1; }
-    }
-
-    /* پس‌زمینه و ذرات */
-    .ambient-bg {
-      position: fixed;
-      inset: 0;
-      z-index: -2;
-      pointer-events: none;
-      background: radial-gradient(circle at 50% 0%, #0d1630 0%, #04060c 74%);
-    }
-
-    .orb {
-      position: absolute;
-      border-radius: 50%;
-      filter: blur(80px);
-      opacity: 0.42;
-      animation: orbMove 11s ease-in-out infinite alternate;
-    }
-
-    .orb-1 {
-      width: 300px;
-      height: 300px;
-      top: -60px;
-      right: -50px;
-      background: radial-gradient(circle, var(--purple), transparent 70%);
-    }
-
-    .orb-2 {
-      width: 320px;
-      height: 320px;
-      top: 28%;
-      left: -80px;
-      background: radial-gradient(circle, var(--cyan), transparent 70%);
-      animation-delay: -4s;
-    }
-
-    .orb-3 {
-      width: 240px;
-      height: 240px;
-      bottom: 12%;
-      right: 10%;
-      background: radial-gradient(circle, var(--pink), transparent 70%);
-      opacity: 0.25;
-      animation-delay: -7s;
-    }
-
-    .grid-overlay {
-      position: fixed;
-      inset: 0;
-      z-index: -1;
-      pointer-events: none;
-      background-image:
-        linear-gradient(to right, rgba(148, 163, 184, 0.045) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
-      background-size: 30px 30px;
-    }
-
-    .spark {
-      position: fixed;
-      width: 5px;
-      height: 5px;
-      border-radius: 50%;
-      background: var(--cyan);
-      box-shadow: 0 0 12px var(--cyan);
-      pointer-events: none;
-      z-index: -1;
-      animation: rise var(--d, 8s) linear infinite;
-      animation-delay: var(--del, 0s);
-    }
-
-    @keyframes rise {
-      0% { transform: translateY(100vh) scale(0.5); opacity: 0; }
-      25% { opacity: 0.7; }
-      85% { opacity: 0.5; }
-      100% { transform: translateY(-10vh) scale(1.1); opacity: 0; }
-    }
-
-    @keyframes orbMove {
-      0% { transform: translate(0, 0); }
-      100% { transform: translate(18px, 20px); }
-    }
-
-    @keyframes pulseDot {
-      0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
-      50% { transform: scale(1.2); box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
-    }
-
-    @keyframes cardIn {
-      from { opacity: 0; transform: translateY(12px); }
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(10px); }
       to { opacity: 1; transform: translateY(0); }
     }
 
-    @keyframes flashBox {
-      0% { transform: scale(0.98); }
-      50% { transform: scale(1.01); }
-      100% { transform: scale(1); }
-    }
-
-    .wrap {
-      max-width: 760px;
+    .container {
+      max-width: 720px;
       margin: 0 auto;
     }
 
     .card {
-      --mx: 50%;
-      --my: 50%;
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: var(--r);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-      position: relative;
-      overflow: hidden;
-      animation: cardIn 0.35s ease both;
-    }
-
-    .card::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background: radial-gradient(260px circle at var(--mx) var(--my), rgba(56, 189, 248, 0.14), transparent 75%);
-      pointer-events: none;
-    }
-
-    .card > * {
-      position: relative;
-      z-index: 1;
-    }
-
-    .hero {
-      padding: 16px;
+      background: #0c1222;
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      border-radius: 18px;
+      padding: 15px;
       margin-bottom: 12px;
+      animation: fadeSlide 0.3s ease;
     }
 
-    .hero-top {
+    .top-bar {
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -290,971 +114,578 @@
     .brand {
       display: flex;
       align-items: center;
-      gap: 11px;
+      gap: 10px;
     }
 
-    .v-badge {
-      width: 46px;
-      height: 46px;
-      border-radius: 15px;
-      display: grid;
-      place-items: center;
-      font-size: 23px;
-      font-weight: 900;
-      color: #fff;
-      background: linear-gradient(135deg, rgba(56, 189, 248, 0.3), rgba(168, 85, 247, 0.35));
-      border: 1px solid rgba(186, 230, 253, 0.38);
-      transition: transform 0.2s ease;
-    }
-
-    .v-badge:hover {
-      transform: scale(1.06) rotate(-6deg);
-    }
-
-    .brand h1 {
-      margin: 0;
-      font-size: 18px;
-      font-weight: 900;
-      background: linear-gradient(90deg, #fff, var(--ice), #e9d5ff);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-
-    .brand p {
-      margin: 3px 0 0;
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .status-chip {
-      display: inline-flex;
+    .mini-v {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      display: flex;
       align-items: center;
-      gap: 7px;
+      justify-content: center;
+      font-size: 22px;
+      font-weight: 900;
+      background: linear-gradient(135deg, #0284c7, #9333ea);
+      color: #fff;
+    }
+
+    .title {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 900;
+    }
+
+    .sub {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+
+    .badge {
       padding: 6px 12px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 700;
-      background: rgba(15, 23, 42, 0.85);
+      background: #172036;
       border: 1px solid rgba(148, 163, 184, 0.25);
       color: #cbd5e1;
     }
 
-    .status-chip.online {
+    .badge.on {
+      background: rgba(34, 197, 94, 0.15);
       border-color: rgba(34, 197, 94, 0.5);
       color: #86efac;
-      background: rgba(34, 197, 94, 0.12);
     }
 
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #64748b;
-    }
-
-    .status-chip.online .dot {
-      background: var(--ok);
-      animation: pulseDot 1.7s infinite;
-    }
-
-    .bento {
+    .stats {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
-      gap: 10px;
-      margin-top: 14px;
-    }
-
-    @media (min-width: 600px) {
-      .bento {
-        grid-template-columns: repeat(4, 1fr);
-      }
-    }
-
-    .tile {
-      background: var(--surface-2);
-      border: 1px solid rgba(148, 163, 184, 0.16);
-      border-radius: 16px;
-      padding: 12px;
-      transition: transform 0.2s ease, border-color 0.2s ease;
-    }
-
-    .tile:hover {
-      transform: translateY(-2px);
-      border-color: rgba(56, 189, 248, 0.45);
-    }
-
-    .tile-k {
-      font-size: 11.5px;
-      color: var(--muted);
-    }
-
-    .tile-v {
-      margin-top: 6px;
-      font-size: 15px;
-      font-weight: 800;
-      color: var(--ice);
-    }
-
-    .page {
-      display: none;
-    }
-
-    .page.active {
-      display: block;
-    }
-
-    .panel {
-      padding: 16px;
-      margin-bottom: 12px;
-    }
-
-    .panel-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
       gap: 8px;
-      margin-bottom: 6px;
+      margin-top: 12px;
     }
 
-    .panel-title {
-      margin: 0;
-      font-size: 15px;
-      font-weight: 800;
+    @media (min-width: 560px) {
+      .stats { grid-template-columns: repeat(4, 1fr); }
     }
 
-    .panel-sub {
-      margin: 0 0 12px;
-      font-size: 12.5px;
-      color: var(--muted);
-      line-height: 1.65;
+    .stat {
+      background: #121b33;
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      border-radius: 13px;
+      padding: 10px;
     }
 
-    label {
-      display: block;
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 9px;
-    }
+    .stat-k { font-size: 11px; color: #94a3b8; }
+    .stat-v { font-size: 14px; font-weight: 800; margin-top: 4px; color: #e0f2fe; }
+
+    .section { display: none; }
+    .section.active { display: block; }
+
+    h2 { margin: 0 0 6px; font-size: 15px; font-weight: 800; }
+    p.desc { margin: 0 0 10px; font-size: 12px; color: #94a3b8; line-height: 1.6; }
+
+    label { display: block; font-size: 12px; color: #94a3b8; margin-top: 8px; }
 
     input, select {
       width: 100%;
-      margin-top: 5px;
-      padding: 11px 13px;
-      border-radius: 13px;
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      background: rgba(4, 8, 18, 0.84);
-      color: var(--text);
-      font-size: 13.5px;
+      margin-top: 4px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: #060913;
+      color: #f8fafc;
+      font-size: 13px;
       outline: none;
     }
 
-    input:focus, select:focus {
-      border-color: var(--cyan);
-      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15);
-    }
+    input:focus, select:focus { border-color: #38bdf8; }
 
-    .actions {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-top: 12px;
-    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 
-    .btn {
+    button {
       border: 0;
-      border-radius: 13px;
-      padding: 10px 14px;
-      font-size: 13px;
+      border-radius: 12px;
+      padding: 9px 14px;
+      font-size: 12.5px;
       font-weight: 700;
       color: #fff;
+      background: linear-gradient(135deg, #0284c7, #9333ea);
       cursor: pointer;
-      background: linear-gradient(120deg, #0284c7, #7e22ce, #c026d3);
-      background-size: 200% 200%;
-      transition: transform 0.14s ease, background-position 0.3s ease, box-shadow 0.2s ease;
+      transition: transform 0.12s ease, opacity 0.15s ease;
     }
 
-    .btn:hover {
-      background-position: 100% 0;
-      transform: translateY(-1px);
-      box-shadow: 0 8px 22px rgba(56, 189, 248, 0.28);
-    }
+    button:active { transform: scale(0.96); }
+    button.sec { background: #1e293b; border: 1px solid rgba(148, 163, 184, 0.25); color: #e2e8f0; }
+    button.del { background: #b91c1c; }
+    button.sm { padding: 6px 10px; font-size: 11.5px; border-radius: 10px; }
 
-    .btn:active {
-      transform: scale(0.96);
-    }
-
-    .btn.soft {
-      background: rgba(30, 41, 59, 0.88);
-      border: 1px solid rgba(148, 163, 184, 0.24);
-      color: #e2e8f0;
-    }
-
-    .btn.danger {
-      background: rgba(185, 28, 28, 0.88);
-    }
-
-    .btn.sm {
-      padding: 7px 11px;
-      font-size: 12px;
-      border-radius: 11px;
-    }
-
-    .shop-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-      gap: 10px;
-      margin-top: 8px;
-    }
-
-    .pack {
-      background: rgba(8, 13, 26, 0.82);
-      border: 1px solid rgba(56, 189, 248, 0.22);
-      border-radius: 16px;
+    .box {
+      margin-top: 10px;
       padding: 12px;
-      transition: transform 0.2s ease, border-color 0.2s ease;
+      border-radius: 12px;
+      background: #060913;
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      font-size: 12.5px;
+      line-height: 1.75;
+      white-space: pre-wrap;
+      min-height: 46px;
     }
 
-    .pack:hover {
-      transform: translateY(-2px);
-      border-color: var(--purple);
-    }
+    .list { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 
-    .pack-title {
-      font-weight: 800;
-      font-size: 14px;
-    }
-
-    .pack-desc {
-      font-size: 12px;
-      color: var(--muted);
-      margin: 4px 0 10px;
-    }
-
-    .stack {
-      margin-top: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .row-card {
-      background: rgba(8, 13, 26, 0.8);
+    .item {
+      background: #121b33;
       border: 1px solid rgba(148, 163, 184, 0.16);
-      border-radius: 15px;
-      padding: 11px 13px;
+      border-radius: 12px;
+      padding: 10px 12px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       flex-wrap: wrap;
-    }
-
-    .row-sub {
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 3px;
-    }
-
-    .screen {
-      margin-top: 12px;
-      padding: 13px;
-      border-radius: 15px;
-      background: rgba(2, 6, 16, 0.92);
-      border: 1px solid rgba(56, 189, 248, 0.26);
-      font-size: 13px;
-      line-height: 1.75;
-      white-space: pre-wrap;
-      min-height: 52px;
-    }
-
-    .screen.flash {
-      animation: flashBox 0.3s ease;
     }
 
     .dock {
       position: fixed;
-      bottom: 12px;
+      bottom: 10px;
       left: 50%;
       transform: translateX(-50%);
-      width: min(560px, calc(100% - 24px));
-      padding: 7px;
-      border-radius: 22px;
+      width: min(540px, calc(100% - 20px));
+      background: #0b1120;
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      border-radius: 18px;
+      padding: 6px;
       display: grid;
       grid-template-columns: repeat(5, 1fr);
       gap: 4px;
-      background: rgba(9, 14, 28, 0.9);
-      border: 1px solid rgba(56, 189, 248, 0.28);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
-      z-index: 40;
+      z-index: 100;
     }
 
-    .dock-btn {
-      border: 0;
+    .dock button {
       background: transparent;
-      color: var(--muted);
+      color: #94a3b8;
       padding: 8px 4px;
-      border-radius: 15px;
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
+      border-radius: 13px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 3px;
-      transition: all 0.2s ease;
+      gap: 2px;
+      font-size: 11px;
     }
 
-    .dock-btn span.ico {
-      font-size: 17px;
-      transition: transform 0.2s ease;
-    }
-
-    .dock-btn.active {
+    .dock button.active {
+      background: linear-gradient(135deg, rgba(2, 132, 199, 0.35), rgba(147, 51, 234, 0.35));
       color: #fff;
-      background: linear-gradient(145deg, rgba(56, 189, 248, 0.26), rgba(168, 85, 247, 0.28));
     }
 
-    .dock-btn.active span.ico {
-      transform: translateY(-2px) scale(1.12);
-    }
-
-    .toast {
+    #toast {
       position: fixed;
       top: 14px;
       left: 50%;
-      transform: translateX(-50%) translateY(-12px);
-      opacity: 0;
-      background: rgba(11, 18, 34, 0.96);
-      border: 1px solid var(--cyan);
+      transform: translateX(-50%);
+      background: #0f172a;
+      border: 1px solid #38bdf8;
       color: #fff;
-      padding: 10px 16px;
-      border-radius: 13px;
-      font-size: 12.5px;
+      padding: 9px 15px;
+      border-radius: 12px;
+      font-size: 12px;
       font-weight: 700;
-      pointer-events: none;
-      transition: all 0.22s ease;
-      z-index: 60;
-      max-width: 92vw;
-      text-align: center;
-    }
-
-    .toast.show {
-      opacity: 1;
-      transform: translateX(-50%) translateY(0);
+      display: none;
+      z-index: 1000;
     }
   </style>
 </head>
 <body>
-  <div class="v-splash" id="vSplash">
-    <div class="v-stage">
-      <div class="v-core-wrap">
-        <div class="v-halo-outer"></div>
-        <div class="v-halo"></div>
-        <div class="v-mark">V</div>
-      </div>
-      <div class="v-bar"></div>
-      <div class="v-label">VOLTNET HUB</div>
-      <button class="v-skip" id="btnSkipSplash">ورود سریع ⚡</button>
-    </div>
+  <div id="splash">
+    <div class="v-box">V</div>
+    <div class="v-txt">VOLTNET HUB</div>
+    <button class="v-btn" id="skipBtn">ورود ⚡</button>
   </div>
 
-  <div class="ambient-bg">
-    <div class="orb orb-1"></div>
-    <div class="orb orb-2"></div>
-    <div class="orb orb-3"></div>
-  </div>
-  <div class="grid-overlay"></div>
+  <div id="toast"></div>
 
-  <div class="spark" style="left: 15%; --d: 8.5s; --del: -1s;"></div>
-  <div class="spark" style="left: 42%; --d: 9.5s; --del: -4s; background: var(--purple); box-shadow: 0 0 12px var(--purple);"></div>
-  <div class="spark" style="left: 72%; --d: 7.8s; --del: -2s;"></div>
-  <div class="spark" style="left: 88%; --d: 10s; --del: -6s; background: var(--pink); box-shadow: 0 0 12px var(--pink);"></div>
-
-  <div class="toast" id="toast"></div>
-
-  <div class="wrap">
-    <header class="card hero">
-      <div class="hero-top">
+  <div class="container">
+    <div class="card">
+      <div class="top-bar">
         <div class="brand">
-          <div class="v-badge">V</div>
+          <div class="mini-v">V</div>
           <div>
-            <h1>VoltNet Hub</h1>
-            <p id="userMeta">در حال اتصال به حساب...</p>
+            <h1 class="title">VoltNet Hub</h1>
+            <p class="sub" id="userInfo">در حال بارگذاری...</p>
           </div>
         </div>
-        <div class="status-chip" id="statusChip">
-          <span class="dot"></span>
-          <span id="statusText">در حال بررسی</span>
-        </div>
+        <div class="badge" id="statusBadge">⚪ آفلاین</div>
       </div>
 
-      <div class="bento">
-        <div class="tile">
-          <div class="tile-k">موجودی سکه</div>
-          <div class="tile-v" id="mCoins">—</div>
-        </div>
-        <div class="tile">
-          <div class="tile-k">اشتراک</div>
-          <div class="tile-v" id="mSub">—</div>
-        </div>
-        <div class="tile">
-          <div class="tile-k">تسک‌های فعال</div>
-          <div class="tile-v" id="mTasks">0</div>
-        </div>
-        <div class="tile">
-          <div class="tile-k">سلف‌های آنلاین</div>
-          <div class="tile-v" id="mOnline">—</div>
-        </div>
+      <div class="stats">
+        <div class="stat"><div class="stat-k">موجودی سکه</div><div class="stat-v" id="sCoins">0</div></div>
+        <div class="stat"><div class="stat-k">اشتراک</div><div class="stat-v" id="sSub">فعال</div></div>
+        <div class="stat"><div class="stat-k">تسک فعال</div><div class="stat-v" id="sTasks">0</div></div>
+        <div class="stat"><div class="stat-k">سلف آنلاین</div><div class="stat-v" id="sOnline">—</div></div>
       </div>
-    </header>
+    </div>
 
-    <section class="page active" id="page-home">
-      <div class="card panel">
-        <div class="panel-head">
-          <h2 class="panel-title">⏰ ساعت زنده کنار فامیلی</h2>
-          <button class="btn soft sm" id="btnSync">🔄 بروزرسانی</button>
-        </div>
-        <p class="panel-sub">بروزرسانی خودکار ساعت تهران در کنار نام خانوادگی حساب تلگرام.</p>
-
-        <label for="clockFont">استایل فونت اعداد</label>
+    <!-- کنترل -->
+    <div class="section active" id="sec-home">
+      <div class="card">
+        <h2>⏰ ساعت کنار فامیلی</h2>
+        <p class="desc">تنظیم ساعت تهران در کنار نام خانوادگی حساب تلگرام.</p>
+        <label>فونت اعداد</label>
         <select id="clockFont">
           <option value="1">فونت ۱ — 0123456789</option>
           <option value="2">فونت ۲ — 𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗</option>
           <option value="3">فونت ۳ — 𝟢𝟣𝟤𝟥𝟦𝟧𝟨𝟩𝟪𝟫</option>
-          <option value="4">فونت ۴ — 𝟢𝟣𝟤𝟥𝟦𝟧𝟨𝟩𝟪𝟫</option>
-          <option value="5">فونت ۵ — 𝟬𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴𝟵</option>
-          <option value="6">فونت ۶ — 𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿</option>
-          <option value="7">فونت ۷ — ０１２３４５６７８９</option>
           <option value="8">فونت ۸ — ۰۱۲۳۴۵۶۷۸۹</option>
           <option value="9">فونت ۹ — ⓪①②③④⑤⑥⑦⑧⑨</option>
         </select>
-
-        <div class="actions">
-          <button class="btn" id="clockOn">▶ فعال‌سازی ساعت</button>
-          <button class="btn soft" id="clockOff">⏹ توقف ساعت</button>
+        <div class="row">
+          <button id="clockOn">روشن کردن ساعت</button>
+          <button class="sec" id="clockOff">خاموش کردن ساعت</button>
+          <button class="sec" id="refreshBtn">🔄 بروزرسانی</button>
         </div>
       </div>
 
-      <div class="card panel">
-        <h2 class="panel-title">🤖 منشی هوشمند (AFK)</h2>
-        <p class="panel-sub">پاسخ خودکار به پیام‌های خصوصی هنگام عدم حضور شما.</p>
-
-        <label for="afkText">متن پاسخ خودکار</label>
-        <input id="afkText" type="text" placeholder="مثلاً: در حال حاضر آنلاین نیستم، به زودی پیام می‌دم." />
-
-        <div class="actions">
-          <button class="btn" id="afkOn">🟢 روشن کردن AFK</button>
-          <button class="btn soft" id="afkOff">⚪ خاموش کردن AFK</button>
+      <div class="card">
+        <h2>🤖 منشی خودکار (AFK)</h2>
+        <p class="desc">پاسخ خودکار در پیام‌های خصوصی هنگام نبودن شما.</p>
+        <label>متن پاسخ</label>
+        <input id="afkMsg" type="text" placeholder="مثلاً: الان در دسترس نیستم." />
+        <div class="row">
+          <button id="afkOn">روشن کردن AFK</button>
+          <button class="sec" id="afkOff">خاموش کردن AFK</button>
         </div>
       </div>
+    </div>
 
-      <div class="card panel">
-        <h2 class="panel-title">💎 اشتراک و بسته‌های VoltNet</h2>
-        <p class="panel-sub">مدیریت سریع وضعیت اشتراک و ارسال درخواست به ربات تلگرام.</p>
-        <div class="shop-grid">
-          <div class="pack">
-            <div class="pack-title">⚡ بسته سکه و سرعت</div>
-            <div class="pack-desc">مناسب برای بازی، انتقال سکه و ابزارها</div>
-            <button class="btn soft sm" onclick="sendBotAction('buy_coins')">درخواست در ربات</button>
-          </div>
-          <div class="pack">
-            <div class="pack-title">👑 اشتراک VIP سلف</div>
-            <div class="pack-desc">دسترسی کامل به امکانات سلف و اتوماسیون</div>
-            <button class="btn sm" onclick="sendBotAction('buy_sub')">فعال‌سازی در ربات</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="page" id="page-auto">
-      <div class="card panel">
-        <h2 class="panel-title">⚙️ سناریوی ارسال خودکار</h2>
-        <p class="panel-sub">ارسال خودکار متن یا دستور در بازه زمانی دلخواه (حداقل ۶۰ ثانیه).</p>
-
-        <label for="tName">نام تسک</label>
-        <input id="tName" type="text" placeholder="مثلاً: farm_loop" />
-
-        <label for="tText">متن یا دستور</label>
-        <input id="tText" type="text" placeholder="مثلاً: /work" />
-
-        <label for="tEvery">فاصله زمانی (ثانیه)</label>
+    <!-- خودکار -->
+    <div class="section" id="sec-auto">
+      <div class="card">
+        <h2>⚙️ کار خودکار</h2>
+        <p class="desc">ارسال دوره‌ای متن یا دستور (حداقل ۶۰ ثانیه).</p>
+        <label>نام تسک</label>
+        <input id="tName" type="text" placeholder="مثلاً: ping_task" />
+        <label>متن یا دستور</label>
+        <input id="tText" type="text" placeholder="مثلاً: /ping" />
+        <label>بازه زمانی (ثانیه)</label>
         <input id="tEvery" type="number" min="60" value="600" />
-
-        <label for="tChat">آیدی عددی یا @یوزرنیم مقصد</label>
-        <input id="tChat" type="text" placeholder="مثلاً: @group_name یا -1001234567890" />
-
-        <div class="actions">
-          <button class="btn" id="tSave">✨ ذخیره تسک</button>
+        <label>مقصد (@یوزرنیم یا آیدی عددی)</label>
+        <input id="tChat" type="text" placeholder="مثلاً: @mychat" />
+        <div class="row">
+          <button id="tAdd">ذخیره تسک</button>
         </div>
-
-        <div class="stack" id="taskList"></div>
+        <div class="list" id="tList"></div>
       </div>
-    </section>
+    </div>
 
-    <section class="page" id="page-notes">
-      <div class="card panel">
-        <h2 class="panel-title">🗒 یادداشت‌های سریع</h2>
-        <p class="panel-sub">یادداشت‌های شخصی متصل به حساب شما.</p>
-
-        <label for="noteInput">متن یادداشت</label>
-        <input id="noteInput" type="text" placeholder="یک یادداشت تازه بنویسید..." />
-
-        <div class="actions">
-          <button class="btn" id="noteAdd">➕ ثبت یادداشت</button>
+    <!-- یادداشت -->
+    <div class="section" id="sec-notes">
+      <div class="card">
+        <h2>📝 یادداشت‌ها</h2>
+        <p class="desc">ثبت و حذف یادداشت‌های سریع.</p>
+        <label>متن یادداشت</label>
+        <input id="nInput" type="text" placeholder="یادداشت جدید..." />
+        <div class="row">
+          <button id="nAdd">افزودن یادداشت</button>
         </div>
-
-        <div class="stack" id="noteList"></div>
+        <div class="list" id="nList"></div>
       </div>
-    </section>
+    </div>
 
-    <section class="page" id="page-tools">
-      <div class="card panel">
-        <h2 class="panel-title">🧰 جعبه ابزار سریع</h2>
-        <p class="panel-sub">ابزارهای سریع شانس، محاسبات، فونت و تبدیل واحد.</p>
-
-        <div class="actions">
-          <button class="btn soft" data-q="dice">🎲 تاس</button>
-          <button class="btn soft" data-q="roll">🎯 شانس ۱-۱۰۰</button>
-          <button class="btn soft" data-q="flip">🪙 شیر یا خط</button>
+    <!-- ابزار -->
+    <div class="section" id="sec-tools">
+      <div class="card">
+        <h2>🧰 ابزارها</h2>
+        <p class="desc">تاس، شانس، شیر یا خط، محاسبه و تبدیل واحد.</p>
+        <div class="row">
+          <button class="sec" data-q="dice">🎲 تاس</button>
+          <button class="sec" data-q="roll">🎯 شانس ۱-۱۰۰</button>
+          <button class="sec" data-q="flip">🪙 شیر یا خط</button>
         </div>
-
-        <label for="toolIn">ورودی ابزار</label>
-        <input id="toolIn" type="text" placeholder="مثلاً: (18+12)*2 یا hello یا 5 km mile" />
-
-        <div class="actions">
-          <button class="btn" data-t="calc">🧮 محاسبه</button>
-          <button class="btn soft" data-t="font">🔤 فونت</button>
-          <button class="btn soft" data-t="unit">📐 تبدیل واحد</button>
+        <label>ورودی محاسبه / تبدیل واحد</label>
+        <input id="toolInput" type="text" placeholder="مثلاً: (12+8)*3 یا 10 km mile" />
+        <div class="row">
+          <button id="calcBtn">🧮 محاسبه</button>
+          <button class="sec" id="unitBtn">📐 تبدیل واحد</button>
         </div>
-
-        <div class="screen" id="toolScreen">خروجی ابزار اینجا ظاهر می‌شود.</div>
+        <div class="box" id="toolBox">نتیجه اینجا نمایش داده می‌شود.</div>
       </div>
-    </section>
+    </div>
 
-    <section class="page" id="page-games">
-      <div class="card panel">
-        <h2 class="panel-title">🏆 آرنا و جدول امتیازات</h2>
-        <p class="panel-sub">بازی سریع و مشاهده برترین بازیکنان.</p>
-
-        <div class="actions">
-          <button class="btn" data-g="dice">🎲 تاس</button>
-          <button class="btn soft" data-g="roll">🎯 شانس</button>
-          <button class="btn soft" data-g="flip">🪙 شیر یا خط</button>
-          <button class="btn soft" id="btnTop">🏅 برترین‌ها</button>
+    <!-- بازی -->
+    <div class="section" id="sec-games">
+      <div class="card">
+        <h2>🏆 بازی</h2>
+        <p class="desc">بازی سریع و مشاهده رکورد.</p>
+        <div class="row">
+          <button data-g="dice">🎲 تاس</button>
+          <button class="sec" data-g="roll">🎯 شانس</button>
+          <button class="sec" data-g="flip">🪙 شیر یا خط</button>
         </div>
-
-        <div class="screen" id="gameScreen">یک بازی را شروع کنید.</div>
+        <div class="box" id="gameBox">یک بازی را بزنید.</div>
       </div>
-    </section>
+    </div>
   </div>
 
-  <nav class="dock">
-    <button class="dock-btn active" data-p="home"><span class="ico">🎛</span><span>کنترل</span></button>
-    <button class="dock-btn" data-p="auto"><span class="ico">⚙️</span><span>خودکار</span></button>
-    <button class="dock-btn" data-p="notes"><span class="ico">📝</span><span>نوت</span></button>
-    <button class="dock-btn" data-p="tools"><span class="ico">🧰</span><span>ابزار</span></button>
-    <button class="dock-btn" data-p="games"><span class="ico">🏆</span><span>بازی</span></button>
-  </nav>
+  <div class="dock">
+    <button class="active" data-sec="home"><span>🎛</span><span>کنترل</span></button>
+    <button data-sec="auto"><span>⚙️</span><span>خودکار</span></button>
+    <button data-sec="notes"><span>📝</span><span>نوت</span></button>
+    <button data-sec="tools"><span>🧰</span><span>ابزار</span></button>
+    <button data-sec="games"><span>🏆</span><span>بازی</span></button>
+  </div>
 
   <script>
     const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
     if (tg) {
-      try {
-        tg.ready();
-        tg.expand();
-      } catch (_) {}
+      try { tg.ready(); tg.expand(); } catch (e) {}
     }
 
-    document.querySelectorAll(".card").forEach((card) => {
-      card.addEventListener("pointermove", (e) => {
-        const r = card.getBoundingClientRect();
-        card.style.setProperty("--mx", `${((e.clientX - r.left) / r.width) * 100}%`);
-        card.style.setProperty("--my", `${((e.clientY - r.top) / r.height) * 100}%`);
-      });
-    });
-
-    function setScreen(id, text) {
-      const el = document.getElementById(id);
-      el.textContent = text;
-      el.classList.remove("flash");
-      void el.offsetWidth;
-      el.classList.add("flash");
-    }
-
-    const splash = document.getElementById("vSplash");
-    function hideSplash() {
-      if (splash) splash.classList.add("hide");
-    }
-    document.getElementById("btnSkipSplash").addEventListener("click", hideSplash);
-    setTimeout(hideSplash, 1600);
+    const splash = document.getElementById("splash");
+    function hideSplash() { splash.classList.add("done"); }
+    document.getElementById("skipBtn").onclick = hideSplash;
+    setTimeout(hideSplash, 1400);
 
     const qs = new URLSearchParams(location.search);
-    const u = tg && tg.initDataUnsafe ? tg.initDataUnsafe.user : null;
-    const uid = Number(qs.get("uid") || (u && u.id) || 0);
-    const uname = (u && [u.first_name, u.last_name].filter(Boolean).join(" ")) || (uid ? `کاربر ${uid}` : "حالت پیش‌نمایش");
+    const tgUser = tg && tg.initDataUnsafe ? tg.initDataUnsafe.user : null;
+    const uid = Number(qs.get("uid") || (tgUser && tgUser.id) || 0);
+    const uname = (tgUser && [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ")) || (uid ? "کاربر " + uid : "پیش‌نمایش");
+    document.getElementById("userInfo").textContent = uid ? `${uname} • UID: ${uid}` : `${uname} • بدون UID`;
 
-    document.getElementById("userMeta").textContent = uid ? `${uname} • ID: ${uid}` : `${uname} • بدون شناسه کاربری`;
+    const state = { tasks: {}, notes: [], plays: 0, wins: 0 };
 
-    const localState = {
-      tasks: {},
-      notes: [],
-      stats: { plays: 0, wins: 0 },
-    };
-
-    let toastTimer;
-    function toast(msg) {
-      const el = document.getElementById("toast");
-      el.textContent = msg;
-      el.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.style.display = "block";
+      clearTimeout(window._tt);
+      window._tt = setTimeout(() => { t.style.display = "none"; }, 2200);
     }
 
-    window.sendBotAction = function (action) {
-      const label = action === "buy_sub" ? "اشتراک VIP سلف" : "بسته سکه و سرعت";
-      if (tg && typeof tg.sendData === "function") {
-        tg.sendData(JSON.stringify({ action, uid }));
-        toast(`درخواست «${label}» به ربات ارسال شد`);
-      } else {
-        toast(`درخواست «${label}» ثبت شد؛ از منوی ربات اقدام کنید`);
-      }
-    };
-
-    document.querySelectorAll(".dock-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".dock-btn").forEach((b) => b.classList.remove("active"));
-        document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
+    document.querySelectorAll(".dock button").forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll(".dock button").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".section").forEach((s) => s.classList.remove("active"));
         btn.classList.add("active");
-        const target = document.getElementById("page-" + btn.dataset.p);
-        if (target) target.classList.add("active");
-      });
+        document.getElementById("sec-" + btn.dataset.sec).classList.add("active");
+      };
     });
 
-    const esc = (s) =>
-      String(s ?? "")
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;");
-
-    const escJs = (s) => String(s ?? "").replaceAll("\\", "\\\\").replaceAll("'", "\\'");
-
-    async function postApi(url, body) {
-      if (!uid) return { _offline: true };
+    async function apiPost(url, payload) {
+      if (!uid) return { offline: true };
       try {
         const res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body: JSON.stringify(payload)
         });
-        if (!res.ok) return { _offline: true };
+        if (!res.ok) return { offline: true };
         return await res.json();
-      } catch (_) {
-        return { _offline: true };
+      } catch (e) {
+        return { offline: true };
       }
     }
 
-    function renderTasks(tasks) {
-      localState.tasks = { ...(tasks || {}) };
-      const box = document.getElementById("taskList");
-      const items = Object.entries(localState.tasks);
-      document.getElementById("mTasks").textContent = String(items.filter(([, v]) => v && v.enabled).length);
-      if (!items.length) {
-        box.innerHTML = '<div class="row-sub">تسکی ثبت نشده است.</div>';
+    function renderTasks() {
+      const el = document.getElementById("tList");
+      const entries = Object.entries(state.tasks);
+      document.getElementById("sTasks").textContent = String(entries.filter(([, v]) => v.enabled).length);
+      if (!entries.length) {
+        el.innerHTML = '<div class="sub">تسکی ثبت نشده است.</div>';
         return;
       }
-      box.innerHTML = items
-        .map(([name, t]) => {
-          const on = Boolean(t && t.enabled);
-          return `<div class="row-card">
-            <div>
-              <strong>${on ? "🟢" : "⚪"} ${esc(name)}</strong>
-              <div class="row-sub"><code>${esc(t && t.text)}</code> • هر ${Number((t && t.every) || 600)}s</div>
-            </div>
-            <div class="actions" style="margin-top:0">
-              <button class="btn soft sm" onclick="toggleTask('${escJs(name)}', ${!on})">${on ? "خاموش" : "روشن"}</button>
-              <button class="btn danger sm" onclick="deleteTask('${escJs(name)}')">حذف</button>
-            </div>
-          </div>`;
-        })
-        .join("");
+      el.innerHTML = entries.map(([k, v]) => `
+        <div class="item">
+          <div>
+            <strong>${v.enabled ? "🟢" : "⚪"} ${k}</strong>
+            <div class="sub">${v.text} • هر ${v.every}s</div>
+          </div>
+          <div class="row" style="margin:0">
+            <button class="sec sm" onclick="toggleTask('${k.replace(/'/g, "\\'")}')">${v.enabled ? "خاموش" : "روشن"}</button>
+            <button class="del sm" onclick="delTask('${k.replace(/'/g, "\\'")}')">حذف</button>
+          </div>
+        </div>
+      `).join("");
     }
 
-    function renderNotes(notes) {
-      localState.notes = Array.isArray(notes) ? [...notes] : [];
-      const box = document.getElementById("noteList");
-      if (!localState.notes.length) {
-        box.innerHTML = '<div class="row-sub">یادداشتی ثبت نشده است.</div>';
-        return;
-      }
-      box.innerHTML = localState.notes
-        .map(
-          (note, i) => `<div class="row-card">
-            <div>${i + 1}. ${esc(note)}</div>
-            <button class="btn danger sm" onclick="deleteNote(${i + 1})">حذف</button>
-          </div>`
-        )
-        .join("");
-    }
+    window.toggleTask = async (name) => {
+      if (!state.tasks[name]) return;
+      const next = !state.tasks[name].enabled;
+      const r = await apiPost("/api/miniapp/auto", { uid, action: "toggle", name, enabled: next });
+      state.tasks[name].enabled = next;
+      renderTasks();
+      showToast(r.offline ? "وضعیت تسک تغییر کرد (محلی)" : (r.ok ? "بروزرسانی شد" : "انجام شد"));
+    };
 
-    async function syncStatus() {
-      if (!uid) {
-        document.getElementById("mCoins").textContent = "تست";
-        document.getElementById("mSub").textContent = "فعال";
-        document.getElementById("mOnline").textContent = "—";
-        document.getElementById("statusText").textContent = "حالت تست";
-        return;
-      }
-      try {
-        const res = await fetch(`/api/miniapp/status?uid=${encodeURIComponent(uid)}`);
-        if (!res.ok) throw new Error("bad status");
-        const d = await res.json();
-        document.getElementById("mCoins").textContent = `${Number(d.coins || 0).toLocaleString()} سکه`;
-        document.getElementById("mSub").textContent = d.sub_left || "نامشخص";
-        document.getElementById("mOnline").textContent = d.active_users !== undefined ? String(d.active_users) : "—";
+    window.delTask = async (name) => {
+      const r = await apiPost("/api/miniapp/auto", { uid, action: "del", name });
+      delete state.tasks[name];
+      renderTasks();
+      showToast(r.offline ? "تسک حذف شد (محلی)" : "حذف شد");
+    };
 
-        const chip = document.getElementById("statusChip");
-        const stxt = document.getElementById("statusText");
-        if (d.logged_in) {
-          chip.classList.add("online");
-          stxt.textContent = "سلف فعال";
-        } else {
-          chip.classList.remove("online");
-          stxt.textContent = "سلف خاموش";
-        }
-
-        if (d.clock && d.clock.font) document.getElementById("clockFont").value = String(d.clock.font);
-        if (d.afk_text && !document.getElementById("afkText").value) document.getElementById("afkText").value = d.afk_text;
-
-        renderTasks(d.tasks || {});
-        renderNotes(d.notes || []);
-      } catch (_) {
-        document.getElementById("statusText").textContent = "عدم اتصال";
-        toast("خطا در دریافت وضعیت از سرور");
-      }
-    }
-
-    document.getElementById("btnSync").addEventListener("click", () => {
-      syncStatus();
-      toast("بروزرسانی انجام شد");
-    });
-
-    document.getElementById("clockOn").addEventListener("click", async () => {
-      const font = Number(document.getElementById("clockFont").value || 1);
-      const d = await postApi("/api/clock", { uid, enabled: true, font });
-      if (d._offline) return toast(`ساعت با فونت ${font} فعال شد (حالت محلی)`);
-      toast(d.ok ? "ساعت روشن شد" : d.error || "خطا");
-      syncStatus();
-    });
-
-    document.getElementById("clockOff").addEventListener("click", async () => {
-      const d = await postApi("/api/clock", { uid, enabled: false });
-      if (d._offline) return toast("ساعت خاموش شد (حالت محلی)");
-      toast(d.ok ? "ساعت خاموش شد" : d.error || "خطا");
-      syncStatus();
-    });
-
-    document.getElementById("afkOn").addEventListener("click", async () => {
-      const text = document.getElementById("afkText").value.trim();
-      const d = await postApi("/api/afk", { uid, enabled: true, text });
-      if (d._offline) return toast("منشی AFK روشن شد (حالت محلی)");
-      toast(d.ok ? "منشی روشن شد" : d.error || "خطا");
-      syncStatus();
-    });
-
-    document.getElementById("afkOff").addEventListener("click", async () => {
-      const d = await postApi("/api/afk", { uid, enabled: false });
-      if (d._offline) return toast("منشی AFK خاموش شد (حالت محلی)");
-      toast(d.ok ? "منشی خاموش شد" : d.error || "خطا");
-      syncStatus();
-    });
-
-    document.getElementById("tSave").addEventListener("click", async () => {
+    document.getElementById("tAdd").onclick = async () => {
       const name = document.getElementById("tName").value.trim();
       const text = document.getElementById("tText").value.trim();
       const every = Math.max(60, Number(document.getElementById("tEvery").value || 600));
       const chat = document.getElementById("tChat").value.trim();
-      if (!name || !text) return toast("نام تسک و متن را وارد کنید");
-
-      const d = await postApi("/api/miniapp/auto", { uid, action: "set", name, text, every, chat, enabled: true });
-      if (d._offline) {
-        localState.tasks[name] = { text, every, chat, enabled: true };
-        renderTasks(localState.tasks);
-        return toast("تسک در حالت محلی ذخیره شد");
-      }
-      toast(d.ok ? "تسک ذخیره شد" : d.message || d.error || "خطا");
-      syncStatus();
-    });
-
-    window.toggleTask = async function (name, enabled) {
-      const d = await postApi("/api/miniapp/auto", { uid, action: "toggle", name, enabled });
-      if (d._offline) {
-        if (localState.tasks[name]) localState.tasks[name].enabled = enabled;
-        renderTasks(localState.tasks);
-        return toast("وضعیت تسک تغییر کرد");
-      }
-      toast(d.ok ? "وضعیت تسک تغییر کرد" : d.message || d.error || "خطا");
-      syncStatus();
+      if (!name || !text) return showToast("نام تسک و متن را وارد کنید");
+      const r = await apiPost("/api/miniapp/auto", { uid, action: "set", name, text, every, chat, enabled: true });
+      state.tasks[name] = { text, every, chat, enabled: true };
+      renderTasks();
+      showToast(r.offline ? "تسک ذخیره شد (محلی)" : (r.ok ? "تسک ذخیره شد" : "خطا"));
     };
 
-    window.deleteTask = async function (name) {
-      const d = await postApi("/api/miniapp/auto", { uid, action: "del", name });
-      if (d._offline) {
-        delete localState.tasks[name];
-        renderTasks(localState.tasks);
-        return toast("تسک حذف شد");
+    function renderNotes() {
+      const el = document.getElementById("nList");
+      if (!state.notes.length) {
+        el.innerHTML = '<div class="sub">یادداشتی وجود ندارد.</div>';
+        return;
       }
-      toast(d.ok ? "تسک حذف شد" : d.error || "خطا");
-      syncStatus();
-    };
-
-    document.getElementById("noteAdd").addEventListener("click", async () => {
-      const payload = document.getElementById("noteInput").value.trim();
-      if (!payload) return toast("متن یادداشت خالی است");
-      const d = await postApi("/api/miniapp/tool", { uid, tool: "note_add", payload });
-      if (d._offline) {
-        localState.notes.push(payload);
-        document.getElementById("noteInput").value = "";
-        renderNotes(localState.notes);
-        return toast("یادداشت اضافه شد");
-      }
-      if (d.ok) {
-        document.getElementById("noteInput").value = "";
-        renderNotes(d.notes || []);
-        toast("یادداشت اضافه شد");
-      } else {
-        toast(d.error || "خطا");
-      }
-    });
-
-    window.deleteNote = async function (idx) {
-      const d = await postApi("/api/miniapp/tool", { uid, tool: "note_del", payload: idx });
-      if (d._offline) {
-        localState.notes.splice(idx - 1, 1);
-        renderNotes(localState.notes);
-        return toast("یادداشت حذف شد");
-      }
-      if (d.ok) {
-        renderNotes(d.notes || []);
-        toast("یادداشت حذف شد");
-      }
-    };
-
-    function runQuickLocal(tool) {
-      if (tool === "dice") return `🎲 عدد تاس: ${Math.floor(Math.random() * 6) + 1}`;
-      if (tool === "roll") return `🎯 عدد شانس: ${Math.floor(Math.random() * 100) + 1} از ۱۰۰`;
-      return `🪙 نتیجه: ${Math.random() < 0.5 ? "شیر" : "خط"}`;
+      el.innerHTML = state.notes.map((n, i) => `
+        <div class="item">
+          <div>${i + 1}. ${n}</div>
+          <button class="del sm" onclick="delNote(${i})">حذف</button>
+        </div>
+      `).join("");
     }
 
-    function runToolLocal(tool, payload) {
-      if (!payload) return "لطفاً ورودی را وارد کنید.";
-      if (tool === "calc") {
-        if (!/^[0-9+\-*/().%\s]+$/.test(payload)) return "فقط اعداد و عملگرهای مجاز وارد کنید.";
-        try {
-          const val = Function(`"use strict"; return (${payload});`)();
-          return `🧮 نتیجه: ${val}`;
-        } catch (_) {
-          return "عبارت ریاضی معتبر نیست.";
-        }
-      }
-      if (tool === "font") {
-        const bold = payload.replace(/[A-Za-z]/g, (ch) => {
-          const code = ch.charCodeAt(0);
-          return code >= 65 && code <= 90 ? String.fromCodePoint(0x1d400 + (code - 65)) : String.fromCodePoint(0x1d41a + (code - 97));
-        });
-        return `Bold: ${bold}\nText: ${payload}`;
-      }
-      if (tool === "unit") {
-        const m = payload.trim().match(/^(-?\d+(?:\.\d+)?)\s*(km|m|cm|kg|g|c|f)\s*(?:to\s*)?(km|m|cm|kg|g|c|f)?$/i);
-        if (!m) return "مثال درست: 10 km mile یا 5 km m یا 25 c f";
-        const val = parseFloat(m[1]);
-        const from = m[2].toLowerCase();
-        const to = (m[3] || "").toLowerCase();
-        if (from === "km" && (!to || to === "mile")) return `📐 ${val} km = ${(val * 0.621371).toFixed(3)} mile`;
-        if (from === "km" && to === "m") return `📐 ${val} km = ${val * 1000} m`;
-        if (from === "kg" && (!to || to === "g")) return `📐 ${val} kg = ${val * 1000} g`;
-        if (from === "c" && (!to || to === "f")) return `📐 ${val}°C = ${((val * 9) / 5 + 32).toFixed(1)}°F`;
-        return "تبدیل این واحد پشتیبانی می‌شود؛ مثال: 10 km mile";
-      }
-      return "ابزار نامعتبر";
-    }
+    window.delNote = async (idx) => {
+      await apiPost("/api/miniapp/tool", { uid, tool: "note_del", payload: idx + 1 });
+      state.notes.splice(idx, 1);
+      renderNotes();
+      showToast("یادداشت حذف شد");
+    };
+
+    document.getElementById("nAdd").onclick = async () => {
+      const txt = document.getElementById("nInput").value.trim();
+      if (!txt) return showToast("متن یادداشت خالی است");
+      await apiPost("/api/miniapp/tool", { uid, tool: "note_add", payload: txt });
+      state.notes.push(txt);
+      document.getElementById("nInput").value = "";
+      renderNotes();
+      showToast("یادداشت اضافه شد");
+    };
+
+    document.getElementById("clockOn").onclick = async () => {
+      const font = Number(document.getElementById("clockFont").value || 1);
+      const r = await apiPost("/api/clock", { uid, enabled: true, font });
+      showToast(r.offline ? `ساعت با فونت ${font} روشن شد (محلی)` : (r.ok ? "ساعت روشن شد" : "خطا"));
+    };
+
+    document.getElementById("clockOff").onclick = async () => {
+      const r = await apiPost("/api/clock", { uid, enabled: false });
+      showToast(r.offline ? "ساعت خاموش شد (محلی)" : (r.ok ? "ساعت خاموش شد" : "خطا"));
+    };
+
+    document.getElementById("afkOn").onclick = async () => {
+      const text = document.getElementById("afkMsg").value.trim();
+      const r = await apiPost("/api/afk", { uid, enabled: true, text });
+      showToast(r.offline ? "منشی روشن شد (محلی)" : (r.ok ? "منشی روشن شد" : "خطا"));
+    };
+
+    document.getElementById("afkOff").onclick = async () => {
+      const r = await apiPost("/api/afk", { uid, enabled: false });
+      showToast(r.offline ? "منشی خاموش شد (محلی)" : (r.ok ? "منشی خاموش شد" : "خطا"));
+    };
 
     document.querySelectorAll("[data-q]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const tool = btn.dataset.q;
-        const d = await postApi("/api/miniapp/tool", { uid, tool });
-        setScreen("toolScreen", d._offline || !d.result ? runQuickLocal(tool) : d.result);
-      });
+      btn.onclick = () => {
+        const q = btn.dataset.q;
+        let out = "";
+        if (q === "dice") out = `🎲 تاس: ${Math.floor(Math.random() * 6) + 1}`;
+        else if (q === "roll") out = `🎯 شانس: ${Math.floor(Math.random() * 100) + 1} از ۱۰۰`;
+        else out = `🪙 نتیجه: ${Math.random() < 0.5 ? "شیر" : "خط"}`;
+        document.getElementById("toolBox").textContent = out;
+      };
     });
 
-    document.querySelectorAll("[data-t]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const tool = btn.dataset.t;
-        const payload = document.getElementById("toolIn").value.trim();
-        const d = await postApi("/api/miniapp/tool", { uid, tool, payload });
-        if (d._offline || (!d.result && !d.variants)) {
-          return setScreen("toolScreen", runToolLocal(tool, payload));
-        }
-        setScreen("toolScreen", d.variants ? d.variants.join("\n") : d.result || d.error || "خطا");
-      });
-    });
-
-    document.querySelectorAll("[data-g]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const game = btn.dataset.g;
-        const d = await postApi("/api/game/play", { uid, game, name: uname });
-        if (d._offline || !d.stats) {
-          let val = "";
-          let win = false;
-          if (game === "dice") {
-            const n = Math.floor(Math.random() * 6) + 1;
-            val = `تاس ${n}`;
-            win = n >= 4;
-          } else if (game === "roll") {
-            const n = Math.floor(Math.random() * 100) + 1;
-            val = `${n}%`;
-            win = n >= 50;
-          } else {
-            val = Math.random() < 0.5 ? "شیر" : "خط";
-            win = val === "شیر";
-          }
-          localState.stats.plays += 1;
-          if (win) localState.stats.wins += 1;
-          return setScreen(
-            "gameScreen",
-            `نتیجه: ${val} | ${win ? "برد 🎉" : "باخت"}\nرکورد شما: ${localState.stats.wins} برد از ${localState.stats.plays} بازی`
-          );
-        }
-        setScreen(
-          "gameScreen",
-          `نتیجه: ${d.val} | ${d.win ? "برد 🎉" : "باخت"}\nرکورد شما: ${d.stats.wins} برد از ${d.stats.plays} بازی`
-        );
-      });
-    });
-
-    document.getElementById("btnTop").addEventListener("click", async () => {
-      if (!uid) {
-        return setScreen("gameScreen", `🥇 ${uname} — ${localState.stats.wins} برد از ${localState.stats.plays} بازی`);
+    document.getElementById("calcBtn").onclick = () => {
+      const expr = document.getElementById("toolInput").value.trim();
+      if (!/^[0-9+\-*/().%\s]+$/.test(expr)) {
+        document.getElementById("toolBox").textContent = "فقط اعداد و عملگرهای ریاضی مجاز هستند.";
+        return;
       }
       try {
-        const res = await fetch("/api/leaderboard");
-        if (!res.ok) throw new Error();
-        const d = await res.json();
-        const top = d.top || [];
-        setScreen(
-          "gameScreen",
-          top.length
-            ? top.map((r, i) => `${["🥇", "🥈", "🥉"][i] || i + 1 + "."} ${r.name} — ${r.wins} برد از ${r.plays}`).join("\n")
-            : "هنوز امتیازی ثبت نشده است."
-        );
-      } catch (_) {
-        setScreen("gameScreen", "خطا در دریافت جدول برترین‌ها.");
+        const val = Function('"use strict"; return (' + expr + ')')();
+        document.getElementById("toolBox").textContent = `🧮 نتیجه: ${val}`;
+      } catch (e) {
+        document.getElementById("toolBox").textContent = "عبارت معتبر نیست.";
       }
+    };
+
+    document.getElementById("unitBtn").onclick = () => {
+      const raw = document.getElementById("toolInput").value.trim();
+      const m = raw.match(/^(-?\d+(?:\.\d+)?)\s*(km|m|kg|g|c|f)\s*(?:to\s*)?(km|m|mile|kg|g|c|f)?$/i);
+      if (!m) {
+        document.getElementById("toolBox").textContent = "مثال: 10 km mile یا 5 km m یا 25 c f";
+        return;
+      }
+      const n = parseFloat(m[1]);
+      const a = m[2].toLowerCase();
+      const b = (m[3] || "").toLowerCase();
+      if (a === "km" && (!b || b === "mile")) document.getElementById("toolBox").textContent = `📐 ${n} km = ${(n * 0.621371).toFixed(3)} mile`;
+      else if (a === "km" && b === "m") document.getElementById("toolBox").textContent = `📐 ${n} km = ${n * 1000} m`;
+      else if (a === "kg") document.getElementById("toolBox").textContent = `📐 ${n} kg = ${n * 1000} g`;
+      else if (a === "c") document.getElementById("toolBox").textContent = `📐 ${n}°C = ${((n * 9) / 5 + 32).toFixed(1)}°F`;
+      else document.getElementById("toolBox").textContent = "مثال: 10 km mile";
+    };
+
+    document.querySelectorAll("[data-g]").forEach((btn) => {
+      btn.onclick = async () => {
+        const g = btn.dataset.g;
+        let label = "";
+        let win = false;
+        if (g === "dice") {
+          const n = Math.floor(Math.random() * 6) + 1;
+          label = `تاس ${n}`;
+          win = n >= 4;
+        } else if (g === "roll") {
+          const n = Math.floor(Math.random() * 100) + 1;
+          label = `${n}%`;
+          win = n >= 50;
+        } else {
+          label = Math.random() < 0.5 ? "شیر" : "خط";
+          win = label === "شیر";
+        }
+        state.plays += 1;
+        if (win) state.wins += 1;
+        await apiPost("/api/game/play", { uid, game: g, name: uname });
+        document.getElementById("gameBox").textContent =
+          `نتیجه: ${label} | ${win ? "برد 🎉" : "باخت"}\nرکورد: ${state.wins} برد از ${state.plays} بازی`;
+      };
     });
 
-    syncStatus();
+    async function loadStatus() {
+      if (!uid) return;
+      try {
+        const res = await fetch(`/api/miniapp/status?uid=${encodeURIComponent(uid)}`);
+        if (!res.ok) return;
+        const d = await res.json();
+        document.getElementById("sCoins").textContent = String(d.coins ?? 0);
+        document.getElementById("sSub").textContent = d.sub_left || "فعال";
+        document.getElementById("sOnline").textContent = d.active_users !== undefined ? String(d.active_users) : "—";
+        const badge = document.getElementById("statusBadge");
+        if (d.logged_in) {
+          badge.textContent = "🟢 آنلاین";
+          badge.classList.add("on");
+        } else {
+          badge.textContent = "⚪ آفلاین";
+          badge.classList.remove("on");
+        }
+        if (d.tasks) { state.tasks = d.tasks; renderTasks(); }
+        if (Array.isArray(d.notes)) { state.notes = d.notes; renderNotes(); }
+      } catch (e) {}
+    }
+
+    document.getElementById("refreshBtn").onclick = () => {
+      loadStatus();
+      showToast("بروزرسانی شد");
+    };
+
+    renderTasks();
+    renderNotes();
+    loadStatus();
   </script>
 </body>
 </html>
