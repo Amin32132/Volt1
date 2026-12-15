@@ -37,6 +37,11 @@ except ImportError:
     gTTS = None
 
 try:
+    import edge_tts
+except ImportError:
+    edge_tts = None
+
+try:
     from aiohttp import web
 except ImportError:
     web = None
@@ -457,6 +462,37 @@ GAME_COINS_FILE = "game_coins.json"
 PLUS_FILE = "plus_data.json"
 
 
+async def synth_tts_audio(text, mp3_path):
+    clean_text = (text or "").strip()[:500]
+    if not clean_text:
+        raise ValueError("متن خالی است.")
+    errors = []
+
+    if edge_tts is not None:
+        try:
+            voice = "fa-IR-DilaraNeural" if re.search(r"[\u0600-\u06FF]", clean_text) else "en-US-AriaNeural"
+            communicate = edge_tts.Communicate(clean_text, voice)
+            await communicate.save(mp3_path)
+            if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 0:
+                return mp3_path
+        except Exception as e:
+            errors.append(f"edge-tts: {e}")
+
+    if gTTS is not None:
+        langs = ["ar", "en"] if re.search(r"[\u0600-\u06FF]", clean_text) else ["en", "ar"]
+        for lang in langs:
+            try:
+                def _save_gtts(l=lang):
+                    gTTS(text=clean_text, lang=l).save(mp3_path)
+                await asyncio.to_thread(_save_gtts)
+                if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 0:
+                    return mp3_path
+            except Exception as e:
+                errors.append(f"gTTS({lang}): {e}")
+
+    raise RuntimeError(" | ".join(errors) if errors else "هیچ موتور تبدیل متنی در دسترس نیست.")
+
+
 def get_extra(uid):
     uid = int(uid)
     return extra_cfg.setdefault(uid, {
@@ -652,7 +688,7 @@ def get_game_group():
 
 
 def get_coins(uid):
-    if int(uid) == ADMIN_ID:
+    if int(uid) == ADMIN_ID and ADMIN_ID != 0:
         return 10**12
     uid = int(uid)
     if uid not in game_coins:
@@ -662,7 +698,7 @@ def get_coins(uid):
 
 
 def add_coins(uid, delta):
-    if int(uid) == ADMIN_ID:
+    if int(uid) == ADMIN_ID and ADMIN_ID != 0:
         return
     uid = int(uid)
     cur = get_coins(uid)
@@ -671,7 +707,7 @@ def add_coins(uid, delta):
 
 
 def coins_text(uid):
-    if int(uid) == ADMIN_ID:
+    if int(uid) == ADMIN_ID and ADMIN_ID != 0:
         return "نامحدود"
     return f"{get_coins(uid):,} سکه"
 
@@ -683,7 +719,7 @@ def known_user(uid):
         or uid in game_coins
         or uid in subs
         or uid in sessions
-        or uid == ADMIN_ID
+        or (uid == ADMIN_ID and ADMIN_ID != 0)
     )
 
 
@@ -692,11 +728,11 @@ def do_transfer(frm, to, amt):
         return False, "❌ مقدار باید حداقل ۱ باشه."
     if frm == to:
         return False, "❌ نمی‌تونی به خودت بدی."
-    if to == ADMIN_ID:
+    if to == ADMIN_ID and ADMIN_ID != 0:
         return False, "❌ ادمین سکه نمی‌خواد 😄"
     if not known_user(to):
         return False, "❌ این کاربر هنوز تو ربات نیست."
-    if frm != ADMIN_ID and get_coins(frm) < amt:
+    if not (frm == ADMIN_ID and ADMIN_ID != 0) and get_coins(frm) < amt:
         return False, f"❌ سکه‌ات کافی نیست. موجودی: **{coins_text(frm)}**"
     add_coins(frm, -amt)
     add_coins(to, amt)
@@ -842,7 +878,7 @@ def is_active_agent(uid):
 
 def has_sub(uid):
     uid = int(uid)
-    return uid == ADMIN_ID or subs.get(uid, {}).get("expires", 0) > time.time()
+    return (uid == ADMIN_ID and ADMIN_ID != 0) or subs.get(uid, {}).get("expires", 0) > time.time()
 
 
 def add_days(uid, days):
@@ -855,7 +891,7 @@ def add_days(uid, days):
 
 def left_text(uid):
     uid = int(uid)
-    if uid == ADMIN_ID:
+    if uid == ADMIN_ID and ADMIN_ID != 0:
         return "نامحدود (ادمین)"
     sec = float(subs.get(uid, {}).get("expires", 0) or 0) - time.time()
     if sec <= 0:
@@ -933,7 +969,7 @@ HELP = (
     "`.save` ← ریپلای روی پیام، ذخیره در Saved Messages\n"
     "`.calc 2+2*5` ← ماشین‌حساب\n"
     "`.id` / `.info` ← آیدی و اطلاعات کاربر (ریپلای کن)\n"
-    "`.tts متن` ← تبدیل متن فارسی به پیام صوتی\n\n"
+    "`.tts متن` ← تبدیل متن به پیام صوتی\n\n"
     "⚙️ **کارهای خودکار**\n"
     "`.auto set fish /fish 600` ← تعریف کار (اسم، دستور، هر چند ثانیه)\n"
     "`.auto fish on [@گروه]` / `.auto fish off`\n"
@@ -2049,14 +2085,11 @@ class UserSelf:
             if not arg:
                 await self.flash(event, "بنویس: `.tts سلام دنیا`")
                 return
-            if not gTTS:
-                await event.edit("❌ ماژول gTTS نصب نیست.")
-                return
             await event.edit("🎙 در حال ساخت پیام صوتی…")
             ogg_path = None
             mp3_path = f"tts_{self.uid}_{int(time.time())}.mp3"
             try:
-                await asyncio.to_thread(lambda: gTTS(text=arg[:500], lang="fa").save(mp3_path))
+                await synth_tts_audio(arg[:500], mp3_path)
                 ogg_path = mp3_path.replace(".mp3", ".ogg")
                 proc = await asyncio.create_subprocess_exec(
                     "ffmpeg", "-y", "-i", mp3_path, "-c:a", "libopus", ogg_path,
@@ -2070,7 +2103,10 @@ class UserSelf:
                     voice_note=(send_path == ogg_path),
                     reply_to=reply.id if reply else None,
                 )
-                await event.delete()
+                try:
+                    await event.delete()
+                except Exception:
+                    pass
             except Exception as e:
                 print("tts error:", e)
                 await event.edit(f"❌ ساخت صدا انجام نشد: {e}")
@@ -2110,7 +2146,10 @@ class UserSelf:
                 await event.edit("❌ ساخت QR امکان‌پذیر نیست.")
                 return
             await self.c.send_file(event.chat_id, img, reply_to=event.id)
-            await event.delete()
+            try:
+                await event.delete()
+            except Exception:
+                pass
         elif cmd == "dice":
             await event.edit(f"🎲 عدد تاس: **{random.randint(1, 6)}**")
         elif cmd == "roll":
@@ -2378,7 +2417,7 @@ class UserSelf:
 
         if event.is_private and self.extra.get("pv_lock"):
             sid = sender.id if sender else event.sender_id
-            allowed = set(self.extra.get("pv_allow", [])) | {self.uid, ADMIN_ID, 777000}
+            allowed = set(self.extra.get("pv_allow", [])) | {self.uid, 777000} | ({ADMIN_ID} if ADMIN_ID else set())
             if sid and int(sid) not in allowed:
                 warned = self.extra.setdefault("pv_warned", [])
                 if int(sid) not in warned:
@@ -2407,7 +2446,7 @@ class UserSelf:
 
         if event.is_private and self.extra.get("antispam_pv"):
             sid = sender.id if sender else event.sender_id
-            allowed = set(self.extra.get("pv_allow", [])) | {self.uid, ADMIN_ID, 777000}
+            allowed = set(self.extra.get("pv_allow", [])) | {self.uid, 777000} | ({ADMIN_ID} if ADMIN_ID else set())
             if sid and int(sid) not in allowed and not getattr(sender, "bot", False):
                 now_ts = time.time()
                 hist = self.pv_msg_times.setdefault(int(sid), [])
@@ -2595,7 +2634,7 @@ def main_buttons(uid=None):
     if btn_buy:
         rows.append([btn_buy])
 
-    if uid == ADMIN_ID:
+    if uid == ADMIN_ID and ADMIN_ID != 0:
         rows.append([Button.inline("⚙️ مدیریت سکه و فروشگاه", b"sadm:home")])
         rows.append([Button.inline("👥 کاربران", b"adm_users"), Button.inline("🧑‍💼 نماینده‌ها", b"adm_agents")])
         rows.append([Button.inline("📦 بکاپ کامل", b"adm_backup")])
@@ -2639,7 +2678,7 @@ def admin_prods_buttons():
 
 @bot.on(events.NewMessage(pattern=r"^/shopadmin$", func=lambda e: e.is_private))
 async def on_shopadmin_cmd(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     await event.respond(
         "⚙️ **مدیریت سکه، قیمت‌ها و محصولات فروشگاه**\n"
@@ -2648,7 +2687,7 @@ async def on_shopadmin_cmd(event):
     )
 
 
-@bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id == ADMIN_ID and e.sender_id in admin_shop_prompts))
+@bot.on(events.NewMessage(func=lambda e: e.is_private and ADMIN_ID != 0 and e.sender_id == ADMIN_ID and e.sender_id in admin_shop_prompts))
 async def on_admin_shop_input(event):
     raw = (event.raw_text or "").strip()
     if not raw or raw.startswith("/"):
@@ -2961,6 +3000,7 @@ async def on_panel_cmd(event):
 @bot.on(events.NewMessage(func=lambda e: (
     e.is_private
     and e.sender_id in panel_prompts
+    and e.sender_id not in phone_login_state
     and e.sender_id not in pending_pass
     and e.sender_id not in pending_coin_receipt
     and e.sender_id not in admin_shop_prompts
@@ -3128,12 +3168,9 @@ async def on_panel_prompt_input(event):
 
     elif mode == "tool_tts":
         panel_prompts.pop(uid, None)
-        if not gTTS:
-            await event.respond("❌ ماژول gTTS نصب نیست.", buttons=panel_tools_buttons(s))
-            return
         mp3_path = f"pnl_tts_{uid}_{int(time.time())}.mp3"
         try:
-            await asyncio.to_thread(lambda: gTTS(text=text[:500], lang="fa").save(mp3_path))
+            await synth_tts_audio(text[:500], mp3_path)
             await event.respond(file=mp3_path, message="🎙 فایل صوتی آماده شد:", buttons=panel_tools_buttons(s))
         except Exception as e:
             await event.respond(f"❌ خطا در ساخت صدا: {e}", buttons=panel_tools_buttons(s))
@@ -3176,7 +3213,7 @@ async def track_plus_users(event):
 
 async def top_coins_text(n=10):
     items = sorted(
-        ((u, c) for u, c in game_coins.items() if u != ADMIN_ID),
+        ((u, c) for u, c in game_coins.items() if u != ADMIN_ID or ADMIN_ID == 0),
         key=lambda x: -x[1],
     )[:n]
     if not items:
@@ -3196,7 +3233,7 @@ async def top_coins_text(n=10):
 @bot.on(events.NewMessage(pattern=r"^/daily$", func=lambda e: e.is_private))
 async def on_daily_cmd(event):
     uid = event.sender_id
-    if uid == ADMIN_ID:
+    if uid == ADMIN_ID and ADMIN_ID != 0:
         await event.respond("تو ادمینی و سکه‌ات نامحدوده 😎")
         return
     if DAILY_COINS <= 0:
@@ -3245,7 +3282,7 @@ async def on_transfer_cmd(event):
 
 @bot.on(events.NewMessage(pattern=r"^/broadcast\s+([\s\S]+)$", func=lambda e: e.is_private))
 async def on_broadcast_cmd(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     text = event.pattern_match.group(1).strip()
     ids = {int(k) for k in plus_users} | set(game_coins) | set(subs) | set(sessions)
@@ -3269,7 +3306,7 @@ async def on_broadcast_cmd(event):
 
 @bot.on(events.NewMessage(pattern=r"^/stats$", func=lambda e: e.is_private))
 async def on_admin_stats_cmd(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     active_subs = sum(1 for u in subs if has_sub(u) and u != ADMIN_ID)
     total_coins = sum(c for u, c in game_coins.items() if u != ADMIN_ID)
@@ -3294,7 +3331,7 @@ async def on_plus_cmd(event):
         "`/transfer آیدی تعداد` ← انتقال سکه\n"
         "تو گروه بازی: `جدول` و `انتقال 50` (ریپلای)\n"
     )
-    if event.sender_id == ADMIN_ID:
+    if event.sender_id == ADMIN_ID and ADMIN_ID != 0:
         txt += "\n**ادمین:**\n`/broadcast متن` ← پیام همگانی\n`/stats` ← آمار کلی"
     await event.respond(txt)
 
@@ -3306,7 +3343,7 @@ async def on_status_cmd(event):
 
 @bot.on(events.NewMessage(pattern=r"^/setgamegroup(?:\s+(.+))?$", func=lambda e: e.is_private))
 async def on_setgamegroup(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     raw = (event.pattern_match.group(1) or "").strip()
     if not raw:
@@ -3335,7 +3372,7 @@ async def on_setgamegroup(event):
 
 @bot.on(events.NewMessage(pattern=r"^/addcoins (\d+) (-?\d+)$", func=lambda e: e.is_private))
 async def on_addcoins(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     uid, amt = int(event.pattern_match.group(1)), int(event.pattern_match.group(2))
     add_coins(uid, amt)
@@ -3344,7 +3381,7 @@ async def on_addcoins(event):
 
 @bot.on(events.NewMessage(pattern=r"^/setmainbot(?:\s+(.+))?$", func=lambda e: e.is_private))
 async def on_setmainbot(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     raw = (event.pattern_match.group(1) or "").strip()
     if not raw:
@@ -3368,7 +3405,7 @@ async def on_setmainbot(event):
 
 @bot.on(events.NewMessage(pattern=r"^/setlog(?:\s+(.+))?$", func=lambda e: e.is_private))
 async def on_setlog(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     raw = (event.pattern_match.group(1) or "").strip()
     if not raw:
@@ -3398,7 +3435,7 @@ async def on_setlog(event):
 
 @bot.on(events.NewMessage(pattern=r"^/users$", func=lambda e: e.is_private))
 async def on_users(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     lines = [f"👥 سلف فعال: {len(selves)} (نامحدود)", ""]
     all_uids = set(subs.keys()) | set(game_coins.keys())
@@ -3411,7 +3448,7 @@ async def on_users(event):
 
 @bot.on(events.NewMessage(pattern=r"^/add (\d+) (\d+)$", func=lambda e: e.is_private))
 async def on_add(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     uid, days = int(event.pattern_match.group(1)), int(event.pattern_match.group(2))
     await activate(uid, days)
@@ -3421,7 +3458,7 @@ async def on_add(event):
 
 @bot.on(events.NewMessage(pattern=r"^/addagent (\d+) (\d+)$", func=lambda e: e.is_private))
 async def on_addagent(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     uid, days = int(event.pattern_match.group(1)), int(event.pattern_match.group(2))
     a = agents_cfg.setdefault(
@@ -3446,7 +3483,7 @@ async def on_addagent(event):
 
 @bot.on(events.NewMessage(pattern=r"^/agents$", func=lambda e: e.is_private))
 async def on_agents(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     if not agents_cfg:
         await event.respond("نماینده‌ای ثبت نشده.\nافزودن: `/addagent آیدی روز`")
@@ -3462,7 +3499,7 @@ async def on_agents(event):
 
 @bot.on(events.NewMessage(pattern=r"^/setcommission (\d+) (\d+)$", func=lambda e: e.is_private))
 async def on_setcommission(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     uid, pct = int(event.pattern_match.group(1)), int(event.pattern_match.group(2))
     if uid not in agents_cfg:
@@ -3539,7 +3576,7 @@ def build_full_backup_payload():
 
 @bot.on(events.NewMessage(pattern=r"^/backupall$", func=lambda e: e.is_private))
 async def on_backupall(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     await event.respond("📦 در حال آماده‌سازی بکاپ کامل…")
     data = build_full_backup_payload()
@@ -3553,7 +3590,7 @@ async def on_backupall(event):
 
 @bot.on(events.NewMessage(pattern=r"^/restoreall$", func=lambda e: e.is_private))
 async def on_restoreall(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         return
     reply = await event.get_reply_message()
     if not reply or not reply.document:
@@ -3674,7 +3711,7 @@ async def on_button(event):
     uid = event.sender_id
 
     if data.startswith(b"sadm:"):
-        if uid != ADMIN_ID:
+        if uid != ADMIN_ID or ADMIN_ID == 0:
             await event.answer("فقط ادمین", alert=True)
             return
         await event.answer()
@@ -3938,15 +3975,15 @@ async def on_button(event):
         await on_appkey(event)
     elif data == b"adm_users":
         await event.answer()
-        if uid == ADMIN_ID:
+        if uid == ADMIN_ID and ADMIN_ID != 0:
             await on_users(event)
     elif data == b"adm_agents":
         await event.answer()
-        if uid == ADMIN_ID:
+        if uid == ADMIN_ID and ADMIN_ID != 0:
             await on_agents(event)
     elif data == b"adm_backup":
         await event.answer()
-        if uid == ADMIN_ID:
+        if uid == ADMIN_ID and ADMIN_ID != 0:
             await on_backupall(event)
     elif data == b"agent_status":
         await event.answer()
@@ -3967,7 +4004,12 @@ async def on_password(event):
         pass
 
 
-@bot.on(events.NewMessage(func=lambda e: e.is_private and e.sender_id in pending_coin_receipt))
+@bot.on(events.NewMessage(func=lambda e: (
+    e.is_private
+    and e.sender_id in pending_coin_receipt
+    and e.sender_id not in phone_login_state
+    and e.sender_id not in pending_pass
+)))
 async def on_coin_receipt(event):
     text = event.raw_text or ""
     if text.startswith("/") or not (event.photo or text):
@@ -3981,6 +4023,9 @@ async def on_coin_receipt(event):
     cp = packs[i]
     sender = await event.get_sender()
     uname = f"@{sender.username}" if getattr(sender, "username", None) else "-"
+    if not ADMIN_ID:
+        await event.respond("⚠️ شناسه ادمین (`ADMIN_ID`) تنظیم نشده است.")
+        return
     try:
         await bot.forward_messages(ADMIN_ID, event.message)
         await bot.send_message(
@@ -4050,7 +4095,7 @@ async def choose_coin_plan(event):
 
 
 async def admin_decide_coins(event):
-    if event.sender_id != ADMIN_ID:
+    if event.sender_id != ADMIN_ID or ADMIN_ID == 0:
         await event.answer("فقط ادمین", alert=True)
         return
     parts = event.data.decode().split(":")
@@ -4114,7 +4159,7 @@ async def buy_product_with_coins(event):
         return
     p = prods[i]
     cost = int(p["coins"])
-    if uid != ADMIN_ID and get_coins(uid) < cost:
+    if not (uid == ADMIN_ID and ADMIN_ID != 0) and get_coins(uid) < cost:
         await event.respond(
             f"❌ سکه‌ات کافی نیست!\n"
             f"قیمت **{p['name']}**: `{cost:,} سکه`\n"
@@ -4147,16 +4192,17 @@ async def buy_product_with_coins(event):
             f"{cost:,} سکه",
             bot_client=bot,
         )
-        try:
-            await bot.send_message(
-                ADMIN_ID,
-                f"🛍 **سفارش جدید از فروشگاه سکه**\n"
-                f"👤 کاربر: `{uid}`\n"
-                f"📦 محصول: **{p['name']}**\n"
-                f"🪙 مبلغ کسرشده: `{cost:,} سکه`",
-            )
-        except Exception:
-            pass
+        if ADMIN_ID:
+            try:
+                await bot.send_message(
+                    ADMIN_ID,
+                    f"🛍 **سفارش جدید از فروشگاه سکه**\n"
+                    f"👤 کاربر: `{uid}`\n"
+                    f"📦 محصول: **{p['name']}**\n"
+                    f"🪙 مبلغ کسرشده: `{cost:,} سکه`",
+                )
+            except Exception:
+                pass
         await event.respond(
             f"✅ سفارش **{p['name']}** با موفقیت ثبت شد و `{cost:,} سکه` کسر گردید.\n"
             f"🪙 موجودی باقی‌مانده: **{coins_text(uid)}**\n"
@@ -4219,7 +4265,7 @@ async def on_game_group_message(event):
         if bet < 1 or bet > 100000:
             await event.reply("❌ مبلغ بازی باید بین ۱ تا ۱۰۰,۰۰۰ سکه باشد.")
             return
-        if uid != ADMIN_ID and get_coins(uid) < bet:
+        if not (uid == ADMIN_ID and ADMIN_ID != 0) and get_coins(uid) < bet:
             await event.reply(f"❌ سکه‌ات کافی نیست! موجودی فعلی: **{coins_text(uid)}**")
             return
 
@@ -4256,7 +4302,7 @@ async def on_coin_game_cb(event):
         return
 
     if action == "cancel":
-        if clicker_id not in (creator_id, ADMIN_ID):
+        if clicker_id not in ({creator_id} | ({ADMIN_ID} if ADMIN_ID else set())):
             await event.answer("فقط سازنده بازی می‌تواند آن را لغو کند.", alert=True)
             return
         game["done"] = True
@@ -4270,13 +4316,13 @@ async def on_coin_game_cb(event):
             await event.answer("نمی‌توانی با خودت بازی کنی!", alert=True)
             return
         bet = game["bet"]
-        if creator_id != ADMIN_ID and get_coins(creator_id) < bet:
+        if not (creator_id == ADMIN_ID and ADMIN_ID != 0) and get_coins(creator_id) < bet:
             game["done"] = True
             active_coin_games.pop(event.message_id, None)
             await event.answer("سکه سازنده کافی نیست!", alert=True)
             await event.edit("❌ بازی لغو شد (موجودی سازنده ناکافی بود).", buttons=None)
             return
-        if clicker_id != ADMIN_ID and get_coins(clicker_id) < bet:
+        if not (clicker_id == ADMIN_ID and ADMIN_ID != 0) and get_coins(clicker_id) < bet:
             await event.answer(f"سکه‌ات برای این بازی ({bet:,} سکه) کافی نیست!", alert=True)
             return
 
@@ -4800,7 +4846,7 @@ async def expiry_watcher():
             await asyncio.sleep(600)
             now = time.time()
             for uid in list(selves):
-                if uid == ADMIN_ID:
+                if uid == ADMIN_ID and ADMIN_ID != 0:
                     continue
                 s = subs.get(uid, {})
                 exp = float(s.get("expires", 0) or 0)
@@ -5087,87 +5133,128 @@ async def api_miniapp_tool(request):
 async def api_app_login(request):
     body = await request.json()
     key = (body.get("key") or "").strip()
-    if not key:
-        return web.json_response({"error": "invalid"}, status=404)
     uid, err = app_lookup(key)
     if err == "invalid":
-        return web.json_response({"error": "invalid"}, status=404)
+        return web.json_response({"error": "invalid key"}, status=401)
     if err == "expired":
-        return web.json_response({"error": "expired"}, status=403)
+        return web.json_response({"error": "subscription expired"}, status=402)
     s = selves.get(uid)
-    data = await s.status_dict() if s else {}
-    data["logged_in"] = uid in selves
+    if not s:
+        return web.json_response({"error": "self not running; use /login in bot"}, status=404)
+    data = await s.status_dict()
+    data["key"] = key
     data["sub_left"] = left_text(uid)
-    data["coins"] = get_coins(uid)
     return web.json_response(data)
 
 
-async def api_app_action(request):
+async def api_app_clock(request):
     body = await request.json()
-    key = (body.get("key") or "").strip()
-    uid, err = app_lookup(key)
-    if err == "invalid":
-        return web.json_response({"error": "invalid"}, status=404)
-    if err == "expired":
-        return web.json_response({"error": "expired"}, status=403)
+    uid, err = app_lookup((body.get("key") or "").strip())
+    if err:
+        return web.json_response({"error": err}, status=401 if err == "invalid" else 402)
     s = selves.get(uid)
     if not s:
-        return web.json_response({"error": "no_self"}, status=404)
-    action = body.get("action")
-    if action == "clock":
-        if body.get("enabled"):
-            await s.clock_enable()
-            if "font" in body:
-                await s.set_font(int(body["font"]))
-        else:
-            await s.clock_disable()
-    elif action == "afk":
-        if body.get("enabled"):
-            s.afk = body.get("text") or "الان آنلاین نیستم"
-            s.afk_since = time.time()
-            s.replied = set()
-        else:
-            s.afk = None
+        return web.json_response({"error": "self not running"}, status=404)
+    if body.get("enabled"):
+        await s.clock_enable()
+        if "font" in body:
+            await s.set_font(int(body["font"]))
     else:
-        return web.json_response({"error": "unknown_action"}, status=400)
-    return web.json_response({"ok": True})
+        await s.clock_disable()
+    return web.json_response({"ok": True, "clock": s.clock_cfg})
 
 
-@web.middleware
-async def cors_middleware(request, handler):
-    if request.method == "OPTIONS":
-        resp = web.Response()
+async def api_app_afk(request):
+    body = await request.json()
+    uid, err = app_lookup((body.get("key") or "").strip())
+    if err:
+        return web.json_response({"error": err}, status=401 if err == "invalid" else 402)
+    s = selves.get(uid)
+    if not s:
+        return web.json_response({"error": "self not running"}, status=404)
+    if body.get("enabled"):
+        s.afk = body.get("text") or "الان آنلاین نیستم"
+        s.afk_since = time.time()
+        s.replied = set()
     else:
-        try:
-            resp = await handler(request)
-        except web.HTTPException as e:
-            resp = e
-    resp.headers["Access-Control-Allow-Origin"] = "*"
-    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Telegram-Init-Data"
-    return resp
+        s.afk = None
+    return web.json_response({"ok": True, "afk": bool(s.afk), "afk_text": s.afk or ""})
+
+
+async def api_app_auto(request):
+    body = await request.json()
+    uid, err = app_lookup((body.get("key") or "").strip())
+    if err:
+        return web.json_response({"error": err}, status=401 if err == "invalid" else 402)
+    s = selves.get(uid)
+    if not s:
+        return web.json_response({"error": "self not running"}, status=404)
+    action, name = body.get("action"), (body.get("name") or "").strip().lower()
+    if action == "set":
+        text = (body.get("text") or "").strip()
+        every = max(60, int(body.get("every", 600)))
+        chat_raw = str(body.get("chat") or "").strip()
+        if not name or not text:
+            return web.json_response({"error": "bad params"}, status=400)
+        chat_val = s.tasks.get(name, {}).get("chat")
+        if chat_raw:
+            target = re.sub(r"^(https?://)?t\.me/", "", chat_raw).lstrip("@")
+            try:
+                ent = await s.c.get_entity(int(target) if target.lstrip("-").isdigit() else target)
+                chat_val = utils.get_peer_id(ent)
+            except Exception:
+                return web.json_response({"error": "chat not found"}, status=400)
+        s.tasks[name] = {
+            "text": text, "every": every, "chat": chat_val,
+            "enabled": bool(body.get("enabled", False)) and bool(chat_val),
+        }
+        save_auto()
+        if s.tasks[name]["enabled"]:
+            s.start_auto(name)
+        else:
+            s.stop_auto(name)
+        return web.json_response({"ok": True, "tasks": s.tasks})
+    if action == "toggle":
+        t = s.tasks.get(name)
+        if not t:
+            return web.json_response({"error": "not found"}, status=404)
+        enable = bool(body.get("enabled"))
+        if enable and not t.get("chat"):
+            return web.json_response({"error": "set chat first"}, status=400)
+        t["enabled"] = enable
+        save_auto()
+        if enable:
+            s.start_auto(name)
+        else:
+            s.stop_auto(name)
+        return web.json_response({"ok": True, "tasks": s.tasks})
+    if action == "del":
+        s.stop_auto(name)
+        s.tasks.pop(name, None)
+        save_auto()
+        return web.json_response({"ok": True, "tasks": s.tasks})
+    return web.json_response({"error": "unknown action"}, status=400)
 
 
 async def api_game_play(request):
     body = await request.json()
-    uid = int(body.get("uid", 0))
-    game = body.get("game", "dice")
-    name = (body.get("name") or str(uid))[:32]
-    if game == "flip":
-        val, win = random.choice(["شیر", "خط"]), random.random() < 0.5
+    uid = _resolve_uid(request, body)
+    game, name = body.get("game"), str(body.get("name") or uid)[:40]
+    if game == "dice":
+        n = random.randint(1, 6); win = n >= 4; val = str(n)
     elif game == "roll":
-        val = random.randint(1, 100)
-        win = val >= 80
+        n = random.randint(1, 100); win = n >= 50; val = str(n)
+    elif game == "flip":
+        choice = random.choice(["شیر", "خط"]); win = choice == "شیر"; val = choice
     else:
-        val = random.randint(1, 6)
-        win = val >= 5
-    entry = leaderboard.setdefault(uid, {"name": name, "wins": 0, "plays": 0})
-    entry["name"] = name
-    entry["plays"] += 1
+        return web.json_response({"error": "unknown game"}, status=400)
+    st = leaderboard.setdefault(uid, {"name": name, "plays": 0, "wins": 0})
+    st["name"] = name
+    st["plays"] += 1
     if win:
-        entry["wins"] += 1
+        st["wins"] += 1
     save_leaderboard()
-    return web.json_response({"val": val, "win": win, "stats": entry})
+    return web.json_response({"win": win, "val": val, "stats": st})
 
 
 async def api_leaderboard(request):
@@ -5175,25 +5262,26 @@ async def api_leaderboard(request):
     return web.json_response({"top": top})
 
 
-def _miniapp_html_content():
-    if os.path.exists(MINIAPP_PATH):
-        try:
-            with open(MINIAPP_PATH, "r", encoding="utf-8") as f:
-                content = f.read()
-                if content.strip():
-                    return content
-        except Exception:
-            pass
-    return EMBEDDED_MINIAPP_HTML
+@web.middleware
+async def cors_middleware(request, handler):
+    if request.method == "OPTIONS":
+        resp = web.Response(status=200)
+    else:
+        resp = await handler(request)
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    return resp
 
 
 async def serve_miniapp(request):
-    return web.Response(text=_miniapp_html_content(), content_type="text/html")
+    if os.path.exists(MINIAPP_PATH):
+        return web.FileResponse(MINIAPP_PATH)
+    return web.Response(text=EMBEDDED_MINIAPP_HTML, content_type="text/html")
 
 
 async def start_http():
     if not web:
-        print("aiohttp نصب نیست؛ سرور HTTP روشن نشد")
         return
     app = web.Application(middlewares=[cors_middleware])
     app.router.add_get("/", serve_miniapp)
@@ -5206,13 +5294,15 @@ async def start_http():
     app.router.add_post("/api/miniapp/auto", api_miniapp_auto)
     app.router.add_post("/api/miniapp/tool", api_miniapp_tool)
     app.router.add_post("/api/app/login", api_app_login)
-    app.router.add_post("/api/app/action", api_app_action)
+    app.router.add_post("/api/app/clock", api_app_clock)
+    app.router.add_post("/api/app/afk", api_app_afk)
+    app.router.add_post("/api/app/auto", api_app_auto)
     app.router.add_post("/api/game/play", api_game_play)
     app.router.add_get("/api/leaderboard", api_leaderboard)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", HTTP_PORT).start()
-    print(f"🌐 سرور مینی‌اپ و API روی پورت {HTTP_PORT} روشن شد")
+    print(f"🌐 HTTP + MiniApp on :{HTTP_PORT}")
 
 
 async def main():
@@ -5229,32 +5319,29 @@ async def main():
     game_coins = load_game_coins()
     load_plus_data()
 
-    for uid, e in extra_cfg.items():
-        if isinstance(e, dict) and e.get("appkey"):
-            appkeys[e["appkey"]] = int(uid)
-    save_appkeys()
+    for u in list(extra_cfg):
+        for k, v in appkeys.items():
+            if v == u:
+                extra_cfg[u]["appkey"] = k
 
-    for uid in list(selves):
-        try:
-            await selves.pop(uid).stop()
-        except Exception:
-            pass
+    if ADMIN_ID and ADMIN_ID != 0:
+        add_days(ADMIN_ID, 3650)
 
     await bot.start(bot_token=BOT_TOKEN)
-    print("ربات مدیریت VoltNet روشن شد (ظرفیت کاربر: نامحدود)")
-    await load_all()
-    asyncio.create_task(expiry_watcher())
-    asyncio.create_task(auto_backup_loop())
     await start_http()
+    await load_all()
 
     for uid, a in list(agents_cfg.items()):
         if a.get("enabled") and a.get("token") and is_active_agent(uid):
             try:
                 await start_agent_bot(uid)
             except Exception as e:
-                print("agent start error:", uid, e)
+                print("agent bot error:", uid, e)
 
-    await asyncio.gather(bot.run_until_disconnected(), *(c.run_until_disconnected() for c in agent_clients.values()))
+    asyncio.create_task(expiry_watcher())
+    asyncio.create_task(auto_backup_loop())
+    print("🤖 VoltNet Self is running...")
+    await bot.run_until_disconnected()
 
 
 if __name__ == "__main__":
