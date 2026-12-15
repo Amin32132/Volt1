@@ -19,9 +19,9 @@ from zoneinfo import ZoneInfo
 
 from telethon import Button, TelegramClient, events, functions, utils
 from telethon.errors import (
-    AdminRequiredError,
     ChatAdminRequiredError,
     FloodWaitError,
+    RPCError,
     SessionPasswordNeededError,
 )
 from telethon.sessions import StringSession
@@ -2009,7 +2009,7 @@ class UserSelf:
                 msgs = await self.c.get_messages(event.chat_id, limit=n + 1, from_user="me")
                 if msgs:
                     await self.c.delete_messages(event.chat_id, msgs)
-            except Exception as e:
+            except RPCError as e:
                 await event.edit(f"❌ نشد: {e}")
         elif cmd == "save":
             reply = await event.get_reply_message()
@@ -2178,9 +2178,9 @@ class UserSelf:
                 else:
                     await self.c.edit_permissions(event.chat_id, reply.sender_id, send_messages=True)
                 await self.flash(event, "✅ انجام شد")
-            except (AdminRequiredError, ChatAdminRequiredError):
+            except ChatAdminRequiredError:
                 await event.edit("❌ تو این گروه ادمین نیستی")
-            except Exception as e:
+            except RPCError as e:
                 await event.edit(f"❌ نشد: {e}")
         elif cmd == "pin":
             reply = await event.get_reply_message()
@@ -2190,9 +2190,9 @@ class UserSelf:
             try:
                 await self.c.pin_message(event.chat_id, reply.id, notify=False)
                 await self.flash(event, "📌 سنجاق شد")
-            except (AdminRequiredError, ChatAdminRequiredError):
+            except ChatAdminRequiredError:
                 await event.edit("❌ تو این گروه ادمین نیستی")
-            except Exception as e:
+            except RPCError as e:
                 await event.edit(f"❌ نشد: {e}")
         elif cmd == "purge":
             n = min(int(arg) if arg.isdigit() else 10, 200)
@@ -2200,7 +2200,7 @@ class UserSelf:
                 msgs = await self.c.get_messages(event.chat_id, limit=n + 1)
                 if msgs:
                     await self.c.delete_messages(event.chat_id, msgs)
-            except Exception as e:
+            except RPCError as e:
                 await event.edit(f"❌ نشد: {e}")
         elif cmd == "welcome":
             a = arg.split(maxsplit=1)
@@ -2225,7 +2225,7 @@ class UserSelf:
             try:
                 await self.c(functions.auth.ResetAuthorizationsRequest())
                 await event.edit("✅ همهٔ نشست‌های دیگه بسته شدن")
-            except Exception as e:
+            except RPCError as e:
                 await event.edit(f"❌ نشد: {e}")
         elif cmd == "backup":
             await self.send_backup_to_saved()
@@ -2258,7 +2258,7 @@ class UserSelf:
                 cur = " (همین)" if a.current else ""
                 lines.append(f"- {a.device_model} / {a.platform}{cur}")
             return "\n".join(lines)
-        except Exception as e:
+        except RPCError as e:
             return f"❌ نشد: {e}"
 
     async def send_backup_to_saved(self):
@@ -5211,53 +5211,50 @@ async def start_http():
     app.router.add_get("/api/leaderboard", api_leaderboard)
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, "0.0.0.0", HTTP_PORT)
-    await site.start()
+    await web.TCPSite(runner, "0.0.0.0", HTTP_PORT).start()
     print(f"🌐 سرور مینی‌اپ و API روی پورت {HTTP_PORT} روشن شد")
 
 
 async def main():
-    if not API_HASH or API_HASH == "put_your_api_hash_here" or not BOT_TOKEN or BOT_TOKEN == "put_bot_token_here":
-        raise RuntimeError("لطفاً API_ID، API_HASH و BOT_TOKEN را در Environment Variables تنظیم کنید.")
-
-    sessions.update(_load(SESSIONS_FILE))
-    subs.update(_load(SUBS_FILE))
-    auto_cfg.update(_load(AUTO_FILE))
-    clock_cfg.update(_load(CLOCK_FILE))
-    extra_cfg.update(_load(EXTRA_FILE))
-    agents_cfg.update(_load(AGENTS_FILE))
-    leaderboard.update(_load(LEADER_FILE))
-    appkeys.clear()
-    appkeys.update(load_appkeys())
-    for k_str, u_id in list(appkeys.items()):
-        get_extra(u_id)["appkey"] = k_str
-    for u_id, ex in extra_cfg.items():
-        if isinstance(ex, dict) and ex.get("appkey"):
-            appkeys[ex["appkey"]] = int(u_id)
-    sys_cfg.clear()
-    sys_cfg.update(load_sys_cfg())
-    get_coin_packs()
-    get_shop_products()
-    game_coins.clear()
-    game_coins.update(load_game_coins())
+    global sessions, subs, auto_cfg, clock_cfg, extra_cfg, agents_cfg, leaderboard, appkeys, sys_cfg, game_coins
+    sessions = _load(SESSIONS_FILE)
+    subs = _load(SUBS_FILE)
+    auto_cfg = _load(AUTO_FILE)
+    clock_cfg = _load(CLOCK_FILE)
+    extra_cfg = _load(EXTRA_FILE)
+    agents_cfg = _load(AGENTS_FILE)
+    leaderboard = _load(LEADER_FILE)
+    appkeys = load_appkeys()
+    sys_cfg = load_sys_cfg()
+    game_coins = load_game_coins()
     load_plus_data()
 
+    for uid, e in extra_cfg.items():
+        if isinstance(e, dict) and e.get("appkey"):
+            appkeys[e["appkey"]] = int(uid)
+    save_appkeys()
+
+    for uid in list(selves):
+        try:
+            await selves.pop(uid).stop()
+        except Exception:
+            pass
+
     await bot.start(bot_token=BOT_TOKEN)
-    await start_http()
+    print("ربات مدیریت VoltNet روشن شد (ظرفیت کاربر: نامحدود)")
     await load_all()
+    asyncio.create_task(expiry_watcher())
+    asyncio.create_task(auto_backup_loop())
+    await start_http()
 
     for uid, a in list(agents_cfg.items()):
         if a.get("enabled") and a.get("token") and is_active_agent(uid):
             try:
-                ok = await start_agent_bot(uid)
-                print(f"ربات نماینده {uid}:", "روشن" if ok else "خطا")
+                await start_agent_bot(uid)
             except Exception as e:
-                print("agent startup error:", uid, e)
+                print("agent start error:", uid, e)
 
-    asyncio.create_task(expiry_watcher())
-    asyncio.create_task(auto_backup_loop())
-    print("🚀 VoltNet Self روشن شد.")
-    await bot.run_until_disconnected()
+    await asyncio.gather(bot.run_until_disconnected(), *(c.run_until_disconnected() for c in agent_clients.values()))
 
 
 if __name__ == "__main__":
