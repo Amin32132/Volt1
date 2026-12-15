@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>VoltNet Hub — Ultra Motion</title>
+  <title>VoltNet Hub</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     @property --angle {
@@ -14,9 +14,9 @@
 
     :root {
       --bg: #04060c;
-      --surface: rgba(13, 20, 40, 0.74);
-      --surface-2: rgba(21, 31, 58, 0.68);
-      --line: rgba(148, 163, 184, 0.16);
+      --surface: rgba(13, 20, 40, 0.78);
+      --surface-2: rgba(21, 31, 58, 0.72);
+      --line: rgba(148, 163, 184, 0.18);
       --cyan: #38bdf8;
       --ice: #e0f2fe;
       --purple: #a855f7;
@@ -24,7 +24,7 @@
       --ok: #22c55e;
       --text: #f8fafc;
       --muted: #94a3b8;
-      --r: 24px;
+      --r: 22px;
     }
 
     * {
@@ -43,7 +43,7 @@
       position: relative;
     }
 
-    /* اسپلش ورودی V */
+    /* اسپلش ورودی V کاملاً مرکزچین */
     .v-splash {
       position: fixed;
       inset: 0;
@@ -51,136 +51,112 @@
       display: grid;
       place-items: center;
       background:
-        radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.25), transparent 46%),
-        radial-gradient(circle at 50% 58%, rgba(168, 85, 247, 0.28), transparent 54%),
+        radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.24), transparent 48%),
+        radial-gradient(circle at 50% 58%, rgba(168, 85, 247, 0.26), transparent 54%),
         #03050a;
-      transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1), transform 0.7s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.7s;
+      transition: opacity 0.45s ease, visibility 0.45s ease;
     }
 
     .v-splash.hide {
       opacity: 0;
-      transform: scale(1.12);
       visibility: hidden;
       pointer-events: none;
     }
 
     .v-stage {
-      position: relative;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 12px;
+      gap: 14px;
     }
 
-    .v-ring, .v-ring-2 {
+    .v-core-wrap {
+      position: relative;
+      width: 150px;
+      height: 150px;
+      display: grid;
+      place-items: center;
+    }
+
+    .v-halo {
       position: absolute;
-      border-radius: 46px;
-      border: 1.5px solid transparent;
-      background: linear-gradient(135deg, rgba(56, 189, 248, 0.75), rgba(168, 85, 247, 0.75), rgba(236, 72, 153, 0.5)) border-box;
-      -webkit-mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0);
-      -webkit-mask-composite: xor;
-      mask-composite: exclude;
-      pointer-events: none;
+      inset: 0;
+      border-radius: 42px;
+      border: 2px solid rgba(56, 189, 248, 0.55);
+      box-shadow: 0 0 28px rgba(56, 189, 248, 0.35), inset 0 0 22px rgba(168, 85, 247, 0.28);
+      animation: haloSpin 3.2s linear infinite;
     }
 
-    .v-ring {
-      width: 176px;
-      height: 176px;
-      top: -24px;
-      animation: vRingA 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards, vPulse 1.6s ease-in-out infinite;
-      filter: drop-shadow(0 0 24px rgba(56, 189, 248, 0.4));
-    }
-
-    .v-ring-2 {
-      width: 214px;
-      height: 214px;
-      top: -43px;
-      border-radius: 58px;
-      opacity: 0.45;
-      animation: vRingB 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    .v-halo-outer {
+      position: absolute;
+      inset: -14px;
+      border-radius: 50px;
+      border: 1.5px dashed rgba(168, 85, 247, 0.55);
+      animation: haloSpinRev 5s linear infinite;
     }
 
     .v-mark {
-      font-size: 92px;
+      position: relative;
+      z-index: 2;
+      font-size: 84px;
       font-weight: 900;
       line-height: 1;
-      letter-spacing: -4px;
-      background: linear-gradient(135deg, #ffffff 0%, var(--cyan) 45%, var(--purple) 85%, var(--pink) 100%);
+      background: linear-gradient(135deg, #ffffff 10%, var(--cyan) 55%, var(--purple) 100%);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
-      filter: drop-shadow(0 0 30px rgba(56, 189, 248, 0.55)) drop-shadow(0 0 52px rgba(168, 85, 247, 0.4));
-      animation: vPop 1s cubic-bezier(0.18, 1.2, 0.32, 1) forwards;
+      filter: drop-shadow(0 0 24px rgba(56, 189, 248, 0.5));
+      animation: vEnter 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
-    .v-scan {
-      width: 164px;
+    .v-bar {
+      width: 150px;
       height: 3px;
       border-radius: 999px;
       background: linear-gradient(90deg, transparent, var(--cyan), var(--purple), transparent);
-      box-shadow: 0 0 18px var(--cyan);
-      animation: vScan 1.35s ease-in-out infinite alternate;
+      animation: barPulse 1.3s ease-in-out infinite alternate;
     }
 
-    .v-title {
-      font-size: 16px;
+    .v-label {
+      font-size: 15px;
       font-weight: 900;
-      letter-spacing: 2.5px;
+      letter-spacing: 2px;
       color: var(--ice);
-      opacity: 0;
-      animation: vUp 0.6s ease 0.25s forwards;
     }
 
     .v-skip {
-      margin-top: 6px;
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      background: rgba(15, 23, 42, 0.75);
-      color: var(--muted);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      background: rgba(15, 23, 42, 0.8);
+      color: var(--text);
       padding: 6px 14px;
       border-radius: 999px;
-      font-size: 11.5px;
+      font-size: 12px;
       font-weight: 700;
       cursor: pointer;
-      opacity: 0;
-      animation: vUp 0.6s ease 0.45s forwards;
     }
 
-    @keyframes vPop {
-      0% { opacity: 0; transform: scale(0.3) translateY(28px) rotate(-12deg); }
-      70% { opacity: 1; transform: scale(1.1) translateY(-4px) rotate(2deg); }
-      100% { opacity: 1; transform: scale(1) translateY(0) rotate(0deg); }
+    @keyframes vEnter {
+      from { opacity: 0; transform: scale(0.45) translateY(18px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
     }
 
-    @keyframes vRingA {
-      0% { opacity: 0; transform: rotate(-140deg) scale(0.55); }
-      100% { opacity: 0.95; transform: rotate(45deg) scale(1); }
+    @keyframes haloSpin {
+      to { transform: rotate(360deg); }
     }
 
-    @keyframes vRingB {
-      0% { opacity: 0; transform: rotate(140deg) scale(0.65); }
-      100% { opacity: 0.5; transform: rotate(-35deg) scale(1); }
+    @keyframes haloSpinRev {
+      to { transform: rotate(-360deg); }
     }
 
-    @keyframes vPulse {
-      0%, 100% { box-shadow: 0 0 22px rgba(56, 189, 248, 0.25); }
-      50% { box-shadow: 0 0 38px rgba(168, 85, 247, 0.45); }
+    @keyframes barPulse {
+      from { transform: scaleX(0.6); opacity: 0.6; }
+      to { transform: scaleX(1.1); opacity: 1; }
     }
 
-    @keyframes vScan {
-      0% { transform: scaleX(0.5); opacity: 0.55; }
-      100% { transform: scaleX(1.2); opacity: 1; }
-    }
-
-    @keyframes vUp {
-      from { opacity: 0; transform: translateY(8px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    /* پس‌زمینه زنده و ذرات نورانی */
+    /* پس‌زمینه و ذرات */
     .ambient-bg {
       position: fixed;
       inset: 0;
       z-index: -2;
-      overflow: hidden;
       pointer-events: none;
       background: radial-gradient(circle at 50% 0%, #0d1630 0%, #04060c 74%);
     }
@@ -188,50 +164,36 @@
     .orb {
       position: absolute;
       border-radius: 50%;
-      filter: blur(82px);
-      opacity: 0.45;
-      animation: orbDrift 11s ease-in-out infinite alternate;
+      filter: blur(80px);
+      opacity: 0.42;
+      animation: orbMove 11s ease-in-out infinite alternate;
     }
 
     .orb-1 {
-      width: 330px;
-      height: 330px;
-      top: -75px;
-      right: -65px;
+      width: 300px;
+      height: 300px;
+      top: -60px;
+      right: -50px;
       background: radial-gradient(circle, var(--purple), transparent 70%);
     }
 
     .orb-2 {
-      width: 350px;
-      height: 350px;
+      width: 320px;
+      height: 320px;
       top: 28%;
-      left: -95px;
+      left: -80px;
       background: radial-gradient(circle, var(--cyan), transparent 70%);
       animation-delay: -4s;
     }
 
     .orb-3 {
-      width: 280px;
-      height: 280px;
-      bottom: 10%;
-      right: 12%;
+      width: 240px;
+      height: 240px;
+      bottom: 12%;
+      right: 10%;
       background: radial-gradient(circle, var(--pink), transparent 70%);
-      opacity: 0.28;
+      opacity: 0.25;
       animation-delay: -7s;
-    }
-
-    .spark {
-      position: fixed;
-      width: 5px;
-      height: 5px;
-      border-radius: 50%;
-      background: var(--cyan);
-      box-shadow: 0 0 12px var(--cyan), 0 0 22px var(--purple);
-      pointer-events: none;
-      z-index: -1;
-      opacity: 0.55;
-      animation: sparkRise var(--dur, 8s) linear infinite;
-      animation-delay: var(--del, 0s);
     }
 
     .grid-overlay {
@@ -240,23 +202,34 @@
       z-index: -1;
       pointer-events: none;
       background-image:
-        linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+        linear-gradient(to right, rgba(148, 163, 184, 0.045) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
       background-size: 30px 30px;
-      mask-image: radial-gradient(circle at 50% 25%, black 22%, transparent 84%);
     }
 
-    @keyframes sparkRise {
-      0% { transform: translateY(100vh) scale(0.4); opacity: 0; }
-      20% { opacity: 0.7; }
-      80% { opacity: 0.55; }
-      100% { transform: translateY(-12vh) scale(1.2); opacity: 0; }
+    .spark {
+      position: fixed;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 12px var(--cyan);
+      pointer-events: none;
+      z-index: -1;
+      animation: rise var(--d, 8s) linear infinite;
+      animation-delay: var(--del, 0s);
     }
 
-    @keyframes orbDrift {
-      0% { transform: translate(0, 0) scale(1); }
-      50% { transform: translate(20px, 24px) scale(1.1); }
-      100% { transform: translate(-18px, -14px) scale(0.95); }
+    @keyframes rise {
+      0% { transform: translateY(100vh) scale(0.5); opacity: 0; }
+      25% { opacity: 0.7; }
+      85% { opacity: 0.5; }
+      100% { transform: translateY(-10vh) scale(1.1); opacity: 0; }
+    }
+
+    @keyframes orbMove {
+      0% { transform: translate(0, 0); }
+      100% { transform: translate(18px, 20px); }
     }
 
     @keyframes spinAngle {
@@ -265,18 +238,18 @@
 
     @keyframes pulseDot {
       0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
-      50% { transform: scale(1.22); box-shadow: 0 0 0 9px rgba(34, 197, 94, 0); }
+      50% { transform: scale(1.2); box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
     }
 
-    @keyframes staggerIn {
-      from { opacity: 0; transform: translateY(16px) scale(0.975); }
-      to { opacity: 1; transform: translateY(0) scale(1); }
+    @keyframes cardIn {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: translateY(0); }
     }
 
-    @keyframes popResult {
-      0% { transform: scale(0.96); box-shadow: 0 0 0 rgba(56, 189, 248, 0); }
-      50% { transform: scale(1.015); box-shadow: 0 0 24px rgba(56, 189, 248, 0.28); }
-      100% { transform: scale(1); box-shadow: 0 0 12px rgba(56, 189, 248, 0.12); }
+    @keyframes flashBox {
+      0% { transform: scale(0.98); }
+      50% { transform: scale(1.01); }
+      100% { transform: scale(1); }
     }
 
     .wrap {
@@ -290,37 +263,20 @@
       background: var(--surface);
       border: 1px solid var(--line);
       border-radius: var(--r);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
       position: relative;
       overflow: hidden;
-      animation: staggerIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) var(--d, 0ms) both;
-      transition: transform 0.24s ease, border-color 0.24s ease, box-shadow 0.24s ease;
+      animation: cardIn 0.35s ease both;
     }
 
     .card::after {
       content: "";
       position: absolute;
       inset: 0;
-      background: radial-gradient(280px circle at var(--mx) var(--my), rgba(56, 189, 248, 0.14), rgba(168, 85, 247, 0.08) 45%, transparent 75%);
+      background: radial-gradient(260px circle at var(--mx) var(--my), rgba(56, 189, 248, 0.14), transparent 75%);
       pointer-events: none;
-      opacity: 0.9;
-    }
-
-    .card::before {
-      content: "";
-      position: absolute;
-      inset: -1px;
-      border-radius: var(--r);
-      padding: 1px;
-      background: conic-gradient(from var(--angle), transparent 18%, rgba(56, 189, 248, 0.55), rgba(168, 85, 247, 0.55), rgba(236, 72, 153, 0.35), transparent 82%);
-      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-      -webkit-mask-composite: xor;
-      mask-composite: exclude;
-      animation: spinAngle 7s linear infinite;
-      pointer-events: none;
-      opacity: 0.7;
     }
 
     .card > * {
@@ -329,57 +285,49 @@
     }
 
     .hero {
-      padding: 18px;
-      margin-bottom: 14px;
+      padding: 16px;
+      margin-bottom: 12px;
     }
 
     .hero-top {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
       flex-wrap: wrap;
     }
 
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 11px;
     }
 
     .v-badge {
-      width: 50px;
-      height: 50px;
-      border-radius: 17px;
+      width: 46px;
+      height: 46px;
+      border-radius: 15px;
       display: grid;
       place-items: center;
-      font-size: 25px;
+      font-size: 23px;
       font-weight: 900;
       color: #fff;
-      background: linear-gradient(135deg, rgba(56, 189, 248, 0.32), rgba(168, 85, 247, 0.38));
-      border: 1px solid rgba(186, 230, 253, 0.42);
-      box-shadow: 0 0 26px rgba(56, 189, 248, 0.35);
-      animation: vPulse 2.4s ease-in-out infinite;
-      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.3), rgba(168, 85, 247, 0.35));
+      border: 1px solid rgba(186, 230, 253, 0.38);
+      transition: transform 0.2s ease;
     }
 
     .v-badge:hover {
-      transform: rotate(-10deg) scale(1.08);
+      transform: scale(1.06) rotate(-6deg);
     }
 
     .brand h1 {
       margin: 0;
-      font-size: 18.5px;
+      font-size: 18px;
       font-weight: 900;
-      background: linear-gradient(90deg, #ffffff, var(--ice), #e9d5ff, var(--cyan));
-      background-size: 220% auto;
+      background: linear-gradient(90deg, #fff, var(--ice), #e9d5ff);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
-      animation: shimmerText 5s linear infinite;
-    }
-
-    @keyframes shimmerText {
-      to { background-position: 220% center; }
     }
 
     .brand p {
@@ -391,27 +339,25 @@
     .status-chip {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      padding: 7px 13px;
+      gap: 7px;
+      padding: 6px 12px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 700;
       background: rgba(15, 23, 42, 0.85);
       border: 1px solid rgba(148, 163, 184, 0.25);
       color: #cbd5e1;
-      transition: all 0.25s ease;
     }
 
     .status-chip.online {
       border-color: rgba(34, 197, 94, 0.5);
       color: #86efac;
       background: rgba(34, 197, 94, 0.12);
-      box-shadow: 0 0 18px rgba(34, 197, 94, 0.18);
     }
 
     .dot {
-      width: 9px;
-      height: 9px;
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
       background: #64748b;
     }
@@ -437,15 +383,14 @@
     .tile {
       background: var(--surface-2);
       border: 1px solid rgba(148, 163, 184, 0.16);
-      border-radius: 17px;
+      border-radius: 16px;
       padding: 12px;
-      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.22s ease;
+      transition: transform 0.2s ease, border-color 0.2s ease;
     }
 
     .tile:hover {
-      transform: translateY(-3px) scale(1.015);
-      border-color: rgba(56, 189, 248, 0.48);
-      box-shadow: 0 12px 26px rgba(0, 0, 0, 0.35), 0 0 16px rgba(56, 189, 248, 0.14);
+      transform: translateY(-2px);
+      border-color: rgba(56, 189, 248, 0.45);
     }
 
     .tile-k {
@@ -455,8 +400,8 @@
 
     .tile-v {
       margin-top: 6px;
-      font-size: 15.5px;
-      font-weight: 900;
+      font-size: 15px;
+      font-weight: 800;
       color: var(--ice);
     }
 
@@ -467,10 +412,6 @@
     .page.active {
       display: block;
     }
-
-    .page.active .card:nth-child(1) { --d: 0ms; }
-    .page.active .card:nth-child(2) { --d: 85ms; }
-    .page.active .card:nth-child(3) { --d: 170ms; }
 
     .panel {
       padding: 16px;
@@ -509,18 +450,17 @@
       width: 100%;
       margin-top: 5px;
       padding: 11px 13px;
-      border-radius: 14px;
+      border-radius: 13px;
       border: 1px solid rgba(148, 163, 184, 0.22);
-      background: rgba(4, 8, 18, 0.82);
+      background: rgba(4, 8, 18, 0.84);
       color: var(--text);
       font-size: 13.5px;
       outline: none;
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
     }
 
     input:focus, select:focus {
       border-color: var(--cyan);
-      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16), 0 0 18px rgba(56, 189, 248, 0.16);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15);
     }
 
     .actions {
@@ -531,62 +471,36 @@
     }
 
     .btn {
-      position: relative;
-      overflow: hidden;
       border: 0;
-      border-radius: 14px;
-      padding: 10px 15px;
+      border-radius: 13px;
+      padding: 10px 14px;
       font-size: 13px;
       font-weight: 700;
       color: #fff;
       cursor: pointer;
       background: linear-gradient(120deg, #0284c7, #7e22ce, #c026d3);
       background-size: 200% 200%;
-      transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), background-position 0.35s ease, box-shadow 0.22s ease;
-      box-shadow: 0 6px 20px rgba(126, 34, 206, 0.32);
-    }
-
-    .btn::after {
-      content: "";
-      position: absolute;
-      top: 0;
-      left: -120%;
-      width: 65%;
-      height: 100%;
-      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
-      transform: skewX(-22deg);
-      transition: left 0.55s ease;
-    }
-
-    .btn:hover::after {
-      left: 140%;
+      transition: transform 0.14s ease, background-position 0.3s ease, box-shadow 0.2s ease;
     }
 
     .btn:hover {
       background-position: 100% 0;
-      transform: translateY(-1.5px);
-      box-shadow: 0 10px 26px rgba(56, 189, 248, 0.35);
+      transform: translateY(-1px);
+      box-shadow: 0 8px 22px rgba(56, 189, 248, 0.28);
     }
 
     .btn:active {
-      transform: scale(0.95);
+      transform: scale(0.96);
     }
 
     .btn.soft {
-      background: rgba(30, 41, 59, 0.85);
+      background: rgba(30, 41, 59, 0.88);
       border: 1px solid rgba(148, 163, 184, 0.24);
-      box-shadow: none;
       color: #e2e8f0;
-    }
-
-    .btn.soft:hover {
-      border-color: rgba(56, 189, 248, 0.45);
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
     }
 
     .btn.danger {
       background: rgba(185, 28, 28, 0.88);
-      box-shadow: none;
     }
 
     .btn.sm {
@@ -597,23 +511,22 @@
 
     .shop-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
       gap: 10px;
       margin-top: 8px;
     }
 
     .pack {
-      background: rgba(8, 13, 26, 0.8);
-      border: 1px solid rgba(56, 189, 248, 0.24);
-      border-radius: 17px;
-      padding: 13px;
-      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.22s ease;
+      background: rgba(8, 13, 26, 0.82);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      border-radius: 16px;
+      padding: 12px;
+      transition: transform 0.2s ease, border-color 0.2s ease;
     }
 
     .pack:hover {
-      transform: translateY(-4px) scale(1.015);
+      transform: translateY(-2px);
       border-color: var(--purple);
-      box-shadow: 0 14px 28px rgba(0, 0, 0, 0.36), 0 0 20px rgba(168, 85, 247, 0.22);
     }
 
     .pack-title {
@@ -635,22 +548,15 @@
     }
 
     .row-card {
-      background: rgba(8, 13, 26, 0.78);
+      background: rgba(8, 13, 26, 0.8);
       border: 1px solid rgba(148, 163, 184, 0.16);
-      border-radius: 16px;
+      border-radius: 15px;
       padding: 11px 13px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 10px;
       flex-wrap: wrap;
-      animation: staggerIn 0.3s ease both;
-      transition: transform 0.18s ease, border-color 0.18s ease;
-    }
-
-    .row-card:hover {
-      transform: translateX(-3px);
-      border-color: rgba(56, 189, 248, 0.4);
     }
 
     .row-sub {
@@ -661,18 +567,18 @@
 
     .screen {
       margin-top: 12px;
-      padding: 14px;
-      border-radius: 16px;
-      background: rgba(2, 6, 16, 0.9);
-      border: 1px solid rgba(56, 189, 248, 0.28);
+      padding: 13px;
+      border-radius: 15px;
+      background: rgba(2, 6, 16, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.26);
       font-size: 13px;
-      line-height: 1.8;
+      line-height: 1.75;
       white-space: pre-wrap;
-      min-height: 54px;
+      min-height: 52px;
     }
 
     .screen.flash {
-      animation: popResult 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+      animation: flashBox 0.3s ease;
     }
 
     .dock {
@@ -682,15 +588,15 @@
       transform: translateX(-50%);
       width: min(560px, calc(100% - 24px));
       padding: 7px;
-      border-radius: 23px;
+      border-radius: 22px;
       display: grid;
       grid-template-columns: repeat(5, 1fr);
       gap: 4px;
-      background: rgba(9, 14, 28, 0.86);
+      background: rgba(9, 14, 28, 0.9);
       border: 1px solid rgba(56, 189, 248, 0.28);
-      backdrop-filter: blur(22px);
-      -webkit-backdrop-filter: blur(22px);
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65), 0 0 24px rgba(56, 189, 248, 0.12);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
       z-index: 40;
     }
 
@@ -699,7 +605,7 @@
       background: transparent;
       color: var(--muted);
       padding: 8px 4px;
-      border-radius: 16px;
+      border-radius: 15px;
       font-size: 11px;
       font-weight: 700;
       cursor: pointer;
@@ -707,41 +613,41 @@
       flex-direction: column;
       align-items: center;
       gap: 3px;
-      transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: all 0.2s ease;
     }
 
     .dock-btn span.ico {
       font-size: 17px;
-      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: transform 0.2s ease;
     }
 
     .dock-btn.active {
       color: #fff;
       background: linear-gradient(145deg, rgba(56, 189, 248, 0.26), rgba(168, 85, 247, 0.28));
-      box-shadow: inset 0 0 16px rgba(56, 189, 248, 0.18), 0 4px 14px rgba(56, 189, 248, 0.16);
     }
 
     .dock-btn.active span.ico {
-      transform: translateY(-3px) scale(1.16);
+      transform: translateY(-2px) scale(1.12);
     }
 
     .toast {
       position: fixed;
       top: 14px;
       left: 50%;
-      transform: translateX(-50%) translateY(-14px);
+      transform: translateX(-50%) translateY(-12px);
       opacity: 0;
       background: rgba(11, 18, 34, 0.96);
       border: 1px solid var(--cyan);
       color: #fff;
       padding: 10px 16px;
-      border-radius: 14px;
+      border-radius: 13px;
       font-size: 12.5px;
       font-weight: 700;
       pointer-events: none;
-      transition: all 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: all 0.22s ease;
       z-index: 60;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55), 0 0 18px rgba(56, 189, 248, 0.22);
+      max-width: 92vw;
+      text-align: center;
     }
 
     .toast.show {
@@ -753,11 +659,13 @@
 <body>
   <div class="v-splash" id="vSplash">
     <div class="v-stage">
-      <div class="v-ring-2"></div>
-      <div class="v-ring"></div>
-      <div class="v-mark">V</div>
-      <div class="v-scan"></div>
-      <div class="v-title">VOLTNET HUB</div>
+      <div class="v-core-wrap">
+        <div class="v-halo-outer"></div>
+        <div class="v-halo"></div>
+        <div class="v-mark">V</div>
+      </div>
+      <div class="v-bar"></div>
+      <div class="v-label">VOLTNET HUB</div>
       <button class="v-skip" id="btnSkipSplash">ورود سریع ⚡</button>
     </div>
   </div>
@@ -769,16 +677,15 @@
   </div>
   <div class="grid-overlay"></div>
 
-  <div class="spark" style="left: 12%; --dur: 9s; --del: -1s;"></div>
-  <div class="spark" style="left: 28%; --dur: 7.5s; --del: -3s; background: var(--purple); box-shadow: 0 0 14px var(--purple);"></div>
-  <div class="spark" style="left: 47%; --dur: 10s; --del: -5s;"></div>
-  <div class="spark" style="left: 68%; --dur: 8.2s; --del: -2s; background: var(--pink); box-shadow: 0 0 14px var(--pink);"></div>
-  <div class="spark" style="left: 84%; --dur: 9.4s; --del: -6s; background: var(--purple); box-shadow: 0 0 14px var(--purple);"></div>
+  <div class="spark" style="left: 15%; --d: 8.5s; --del: -1s;"></div>
+  <div class="spark" style="left: 42%; --d: 9.5s; --del: -4s; background: var(--purple); box-shadow: 0 0 12px var(--purple);"></div>
+  <div class="spark" style="left: 72%; --d: 7.8s; --del: -2s;"></div>
+  <div class="spark" style="left: 88%; --d: 10s; --del: -6s; background: var(--pink); box-shadow: 0 0 12px var(--pink);"></div>
 
   <div class="toast" id="toast"></div>
 
   <div class="wrap">
-    <header class="card hero" style="--d: 0ms;">
+    <header class="card hero">
       <div class="hero-top">
         <div class="brand">
           <div class="v-badge">V</div>
@@ -964,23 +871,21 @@
   <script>
     const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
     if (tg) {
-      tg.ready();
-      tg.expand();
+      try {
+        tg.ready();
+        tg.expand();
+      } catch (_) {}
     }
 
     document.querySelectorAll(".card").forEach((card) => {
-      const move = (clientX, clientY) => {
+      card.addEventListener("pointermove", (e) => {
         const r = card.getBoundingClientRect();
-        card.style.setProperty("--mx", `${((clientX - r.left) / r.width) * 100}%`);
-        card.style.setProperty("--my", `${((clientY - r.top) / r.height) * 100}%`);
-      };
-      card.addEventListener("pointermove", (e) => move(e.clientX, e.clientY));
-      card.addEventListener("touchmove", (e) => {
-        if (e.touches && e.touches[0]) move(e.touches[0].clientX, e.touches[0].clientY);
-      }, { passive: true });
+        card.style.setProperty("--mx", `${((e.clientX - r.left) / r.width) * 100}%`);
+        card.style.setProperty("--my", `${((e.clientY - r.top) / r.height) * 100}%`);
+      });
     });
 
-    function pulseScreen(id, text) {
+    function setScreen(id, text) {
       const el = document.getElementById(id);
       el.textContent = text;
       el.classList.remove("flash");
@@ -989,11 +894,11 @@
     }
 
     const splash = document.getElementById("vSplash");
-    function closeSplash() {
+    function hideSplash() {
       if (splash) splash.classList.add("hide");
     }
-    document.getElementById("btnSkipSplash").addEventListener("click", closeSplash);
-    setTimeout(closeSplash, 1800);
+    document.getElementById("btnSkipSplash").addEventListener("click", hideSplash);
+    setTimeout(hideSplash, 1600);
 
     const qs = new URLSearchParams(location.search);
     const u = tg && tg.initDataUnsafe ? tg.initDataUnsafe.user : null;
@@ -1002,20 +907,19 @@
 
     document.getElementById("userMeta").textContent = uid ? `${uname} • ID: ${uid}` : `${uname} • بدون شناسه کاربری`;
 
-    // حافظه محلی پشتیبان برای وقتی که سرور در دسترس نباشد یا uid ثبت نشده باشد
     const localState = {
       tasks: {},
       notes: [],
       stats: { plays: 0, wins: 0 },
     };
 
-    let tTimer;
+    let toastTimer;
     function toast(msg) {
       const el = document.getElementById("toast");
       el.textContent = msg;
       el.classList.add("show");
-      clearTimeout(tTimer);
-      tTimer = setTimeout(() => el.classList.remove("show"), 2400);
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
     }
 
     window.sendBotAction = function (action) {
@@ -1023,22 +927,18 @@
       if (tg && typeof tg.sendData === "function") {
         tg.sendData(JSON.stringify({ action, uid }));
         toast(`درخواست «${label}» به ربات ارسال شد`);
-      } else if (tg && typeof tg.openTelegramLink === "function") {
-        toast(`در حال انتقال برای «${label}»...`);
       } else {
-        toast(`درخواست «${label}» ثبت شد؛ از داخل ربات تکمیل کنید`);
+        toast(`درخواست «${label}» ثبت شد؛ از منوی ربات اقدام کنید`);
       }
     };
 
-    document.querySelectorAll(".dock-btn").forEach((b) => {
-      b.addEventListener("click", () => {
-        document.querySelectorAll(".dock-btn").forEach((x) => x.classList.remove("active"));
+    document.querySelectorAll(".dock-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".dock-btn").forEach((b) => b.classList.remove("active"));
         document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
-        b.classList.add("active");
-        const page = document.getElementById("page-" + b.dataset.p);
-        page.classList.remove("active");
-        void page.offsetWidth;
-        page.classList.add("active");
+        btn.classList.add("active");
+        const target = document.getElementById("page-" + btn.dataset.p);
+        if (target) target.classList.add("active");
       });
     });
 
@@ -1051,47 +951,48 @@
 
     const escJs = (s) => String(s ?? "").replaceAll("\\", "\\\\").replaceAll("'", "\\'");
 
-    async function post(url, body) {
+    async function postApi(url, body) {
       if (!uid) return { _offline: true };
       try {
-        const r = await fetch(url, {
+        const res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         });
-        return await r.json();
-      } catch {
+        if (!res.ok) return { _offline: true };
+        return await res.json();
+      } catch (_) {
         return { _offline: true };
       }
     }
 
-    function paintTasks(tasks) {
+    function renderTasks(tasks) {
       localState.tasks = { ...(tasks || {}) };
       const box = document.getElementById("taskList");
-      const list = Object.entries(localState.tasks);
-      document.getElementById("mTasks").textContent = String(list.filter(([, v]) => v && v.enabled).length);
-      if (!list.length) {
+      const items = Object.entries(localState.tasks);
+      document.getElementById("mTasks").textContent = String(items.filter(([, v]) => v && v.enabled).length);
+      if (!items.length) {
         box.innerHTML = '<div class="row-sub">تسکی ثبت نشده است.</div>';
         return;
       }
-      box.innerHTML = list
-        .map(([k, v], idx) => {
-          const on = Boolean(v.enabled);
-          return `<div class="row-card" style="animation-delay:${idx * 55}ms">
+      box.innerHTML = items
+        .map(([name, t]) => {
+          const on = Boolean(t && t.enabled);
+          return `<div class="row-card">
             <div>
-              <strong>${on ? "🟢" : "⚪"} ${esc(k)}</strong>
-              <div class="row-sub"><code>${esc(v.text)}</code> • هر ${Number(v.every || 600)}s</div>
+              <strong>${on ? "🟢" : "⚪"} ${esc(name)}</strong>
+              <div class="row-sub"><code>${esc(t && t.text)}</code> • هر ${Number((t && t.every) || 600)}s</div>
             </div>
             <div class="actions" style="margin-top:0">
-              <button class="btn soft sm" onclick="toggleT('${escJs(k)}', ${!on})">${on ? "خاموش" : "روشن"}</button>
-              <button class="btn danger sm" onclick="delT('${escJs(k)}')">حذف</button>
+              <button class="btn soft sm" onclick="toggleTask('${escJs(name)}', ${!on})">${on ? "خاموش" : "روشن"}</button>
+              <button class="btn danger sm" onclick="deleteTask('${escJs(name)}')">حذف</button>
             </div>
           </div>`;
         })
         .join("");
     }
 
-    function paintNotes(notes) {
+    function renderNotes(notes) {
       localState.notes = Array.isArray(notes) ? [...notes] : [];
       const box = document.getElementById("noteList");
       if (!localState.notes.length) {
@@ -1100,24 +1001,26 @@
       }
       box.innerHTML = localState.notes
         .map(
-          (n, i) => `<div class="row-card" style="animation-delay:${i * 55}ms">
-            <div>${i + 1}. ${esc(n)}</div>
-            <button class="btn danger sm" onclick="delN(${i + 1})">حذف</button>
+          (note, i) => `<div class="row-card">
+            <div>${i + 1}. ${esc(note)}</div>
+            <button class="btn danger sm" onclick="deleteNote(${i + 1})">حذف</button>
           </div>`
         )
         .join("");
     }
 
-    async function sync() {
+    async function syncStatus() {
       if (!uid) {
-        document.getElementById("mCoins").textContent = "پیش‌نمایش";
+        document.getElementById("mCoins").textContent = "تست";
         document.getElementById("mSub").textContent = "فعال";
         document.getElementById("mOnline").textContent = "—";
         document.getElementById("statusText").textContent = "حالت تست";
         return;
       }
       try {
-        const d = await (await fetch(`/api/miniapp/status?uid=${encodeURIComponent(uid)}`)).json();
+        const res = await fetch(`/api/miniapp/status?uid=${encodeURIComponent(uid)}`);
+        if (!res.ok) throw new Error("bad status");
+        const d = await res.json();
         document.getElementById("mCoins").textContent = `${Number(d.coins || 0).toLocaleString()} سکه`;
         document.getElementById("mSub").textContent = d.sub_left || "نامشخص";
         document.getElementById("mOnline").textContent = d.active_users !== undefined ? String(d.active_users) : "—";
@@ -1135,131 +1038,134 @@
         if (d.clock && d.clock.font) document.getElementById("clockFont").value = String(d.clock.font);
         if (d.afk_text && !document.getElementById("afkText").value) document.getElementById("afkText").value = d.afk_text;
 
-        paintTasks(d.tasks || {});
-        paintNotes(d.notes || []);
-      } catch {
-        toast("عدم دسترسی به سرور؛ حالت محلی فعال است");
+        renderTasks(d.tasks || {});
+        renderNotes(d.notes || []);
+      } catch (_) {
+        document.getElementById("statusText").textContent = "عدم اتصال";
+        toast("خطا در دریافت وضعیت از سرور");
       }
     }
 
-    document.getElementById("btnSync").onclick = () => {
-      sync();
+    document.getElementById("btnSync").addEventListener("click", () => {
+      syncStatus();
       toast("بروزرسانی انجام شد");
-    };
+    });
 
-    document.getElementById("clockOn").onclick = async () => {
+    document.getElementById("clockOn").addEventListener("click", async () => {
       const font = Number(document.getElementById("clockFont").value || 1);
-      const d = await post("/api/clock", { uid, enabled: true, font });
-      if (d._offline) return toast(`ساعت با فونت ${font} تنظیم شد (حالت محلی)`);
+      const d = await postApi("/api/clock", { uid, enabled: true, font });
+      if (d._offline) return toast(`ساعت با فونت ${font} فعال شد (حالت محلی)`);
       toast(d.ok ? "ساعت روشن شد" : d.error || "خطا");
-      sync();
-    };
+      syncStatus();
+    });
 
-    document.getElementById("clockOff").onclick = async () => {
-      const d = await post("/api/clock", { uid, enabled: false });
+    document.getElementById("clockOff").addEventListener("click", async () => {
+      const d = await postApi("/api/clock", { uid, enabled: false });
       if (d._offline) return toast("ساعت خاموش شد (حالت محلی)");
       toast(d.ok ? "ساعت خاموش شد" : d.error || "خطا");
-      sync();
-    };
+      syncStatus();
+    });
 
-    document.getElementById("afkOn").onclick = async () => {
+    document.getElementById("afkOn").addEventListener("click", async () => {
       const text = document.getElementById("afkText").value.trim();
-      const d = await post("/api/afk", { uid, enabled: true, text });
+      const d = await postApi("/api/afk", { uid, enabled: true, text });
       if (d._offline) return toast("منشی AFK روشن شد (حالت محلی)");
       toast(d.ok ? "منشی روشن شد" : d.error || "خطا");
-      sync();
-    };
+      syncStatus();
+    });
 
-    document.getElementById("afkOff").onclick = async () => {
-      const d = await post("/api/afk", { uid, enabled: false });
+    document.getElementById("afkOff").addEventListener("click", async () => {
+      const d = await postApi("/api/afk", { uid, enabled: false });
       if (d._offline) return toast("منشی AFK خاموش شد (حالت محلی)");
       toast(d.ok ? "منشی خاموش شد" : d.error || "خطا");
-      sync();
-    };
+      syncStatus();
+    });
 
-    document.getElementById("tSave").onclick = async () => {
+    document.getElementById("tSave").addEventListener("click", async () => {
       const name = document.getElementById("tName").value.trim();
       const text = document.getElementById("tText").value.trim();
       const every = Math.max(60, Number(document.getElementById("tEvery").value || 600));
       const chat = document.getElementById("tChat").value.trim();
       if (!name || !text) return toast("نام تسک و متن را وارد کنید");
 
-      const d = await post("/api/miniapp/auto", { uid, action: "set", name, text, every, chat, enabled: true });
+      const d = await postApi("/api/miniapp/auto", { uid, action: "set", name, text, every, chat, enabled: true });
       if (d._offline) {
         localState.tasks[name] = { text, every, chat, enabled: true };
-        paintTasks(localState.tasks);
+        renderTasks(localState.tasks);
         return toast("تسک در حالت محلی ذخیره شد");
       }
       toast(d.ok ? "تسک ذخیره شد" : d.message || d.error || "خطا");
-      sync();
-    };
+      syncStatus();
+    });
 
-    window.toggleT = async (name, enabled) => {
-      const d = await post("/api/miniapp/auto", { uid, action: "toggle", name, enabled });
+    window.toggleTask = async function (name, enabled) {
+      const d = await postApi("/api/miniapp/auto", { uid, action: "toggle", name, enabled });
       if (d._offline) {
         if (localState.tasks[name]) localState.tasks[name].enabled = enabled;
-        paintTasks(localState.tasks);
+        renderTasks(localState.tasks);
         return toast("وضعیت تسک تغییر کرد");
       }
       toast(d.ok ? "وضعیت تسک تغییر کرد" : d.message || d.error || "خطا");
-      sync();
+      syncStatus();
     };
 
-    window.delT = async (name) => {
-      const d = await post("/api/miniapp/auto", { uid, action: "del", name });
+    window.deleteTask = async function (name) {
+      const d = await postApi("/api/miniapp/auto", { uid, action: "del", name });
       if (d._offline) {
         delete localState.tasks[name];
-        paintTasks(localState.tasks);
+        renderTasks(localState.tasks);
         return toast("تسک حذف شد");
       }
       toast(d.ok ? "تسک حذف شد" : d.error || "خطا");
-      sync();
+      syncStatus();
     };
 
-    document.getElementById("noteAdd").onclick = async () => {
+    document.getElementById("noteAdd").addEventListener("click", async () => {
       const payload = document.getElementById("noteInput").value.trim();
       if (!payload) return toast("متن یادداشت خالی است");
-      const d = await post("/api/miniapp/tool", { uid, tool: "note_add", payload });
+      const d = await postApi("/api/miniapp/tool", { uid, tool: "note_add", payload });
       if (d._offline) {
         localState.notes.push(payload);
         document.getElementById("noteInput").value = "";
-        paintNotes(localState.notes);
+        renderNotes(localState.notes);
         return toast("یادداشت اضافه شد");
       }
       if (d.ok) {
         document.getElementById("noteInput").value = "";
-        paintNotes(d.notes || []);
+        renderNotes(d.notes || []);
         toast("یادداشت اضافه شد");
-      } else toast(d.error || "خطا");
-    };
+      } else {
+        toast(d.error || "خطا");
+      }
+    });
 
-    window.delN = async (idx) => {
-      const d = await post("/api/miniapp/tool", { uid, tool: "note_del", payload: idx });
+    window.deleteNote = async function (idx) {
+      const d = await postApi("/api/miniapp/tool", { uid, tool: "note_del", payload: idx });
       if (d._offline) {
         localState.notes.splice(idx - 1, 1);
-        paintNotes(localState.notes);
+        renderNotes(localState.notes);
         return toast("یادداشت حذف شد");
       }
       if (d.ok) {
-        paintNotes(d.notes || []);
+        renderNotes(d.notes || []);
         toast("یادداشت حذف شد");
       }
     };
 
-    function localQuickTool(tool) {
+    function runQuickLocal(tool) {
       if (tool === "dice") return `🎲 عدد تاس: ${Math.floor(Math.random() * 6) + 1}`;
       if (tool === "roll") return `🎯 عدد شانس: ${Math.floor(Math.random() * 100) + 1} از ۱۰۰`;
       return `🪙 نتیجه: ${Math.random() < 0.5 ? "شیر" : "خط"}`;
     }
 
-    function localInputTool(tool, payload) {
+    function runToolLocal(tool, payload) {
       if (!payload) return "لطفاً ورودی را وارد کنید.";
       if (tool === "calc") {
-        if (!/^[0-9+\-*/().%\s]+$/.test(payload)) return "فقط اعداد و عملگرهای ریاضی مجاز هستند.";
+        if (!/^[0-9+\-*/().%\s]+$/.test(payload)) return "فقط اعداد و عملگرهای مجاز وارد کنید.";
         try {
           const val = Function(`"use strict"; return (${payload});`)();
           return `🧮 نتیجه: ${val}`;
-        } catch {
+        } catch (_) {
           return "عبارت ریاضی معتبر نیست.";
         }
       }
@@ -1268,11 +1174,11 @@
           const code = ch.charCodeAt(0);
           return code >= 65 && code <= 90 ? String.fromCodePoint(0x1d400 + (code - 65)) : String.fromCodePoint(0x1d41a + (code - 97));
         });
-        return `Bold: ${bold}\nPlain: ${payload}`;
+        return `Bold: ${bold}\nText: ${payload}`;
       }
       if (tool === "unit") {
         const m = payload.trim().match(/^(-?\d+(?:\.\d+)?)\s*(km|m|cm|kg|g|c|f)\s*(?:to\s*)?(km|m|cm|kg|g|c|f)?$/i);
-        if (!m) return "فرمت نمونه: 10 km mile یا 5 km m";
+        if (!m) return "مثال درست: 10 km mile یا 5 km m یا 25 c f";
         const val = parseFloat(m[1]);
         const from = m[2].toLowerCase();
         const to = (m[3] || "").toLowerCase();
@@ -1285,27 +1191,31 @@
       return "ابزار نامعتبر";
     }
 
-    document.querySelectorAll("[data-q]").forEach((b) => {
-      b.onclick = async () => {
-        const d = await post("/api/miniapp/tool", { uid, tool: b.dataset.q });
-        pulseScreen("toolScreen", d._offline ? localQuickTool(b.dataset.q) : d.result || d.error || "خطا");
-      };
+    document.querySelectorAll("[data-q]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tool = btn.dataset.q;
+        const d = await postApi("/api/miniapp/tool", { uid, tool });
+        setScreen("toolScreen", d._offline || !d.result ? runQuickLocal(tool) : d.result);
+      });
     });
 
-    document.querySelectorAll("[data-t]").forEach((b) => {
-      b.onclick = async () => {
+    document.querySelectorAll("[data-t]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tool = btn.dataset.t;
         const payload = document.getElementById("toolIn").value.trim();
-        const d = await post("/api/miniapp/tool", { uid, tool: b.dataset.t, payload });
-        if (d._offline) return pulseScreen("toolScreen", localInputTool(b.dataset.t, payload));
-        pulseScreen("toolScreen", d.variants ? d.variants.join("\n") : d.result || d.error || "خطا");
-      };
+        const d = await postApi("/api/miniapp/tool", { uid, tool, payload });
+        if (d._offline || (!d.result && !d.variants)) {
+          return setScreen("toolScreen", runToolLocal(tool, payload));
+        }
+        setScreen("toolScreen", d.variants ? d.variants.join("\n") : d.result || d.error || "خطا");
+      });
     });
 
-    document.querySelectorAll("[data-g]").forEach((b) => {
-      b.onclick = async () => {
-        const game = b.dataset.g;
-        const d = await post("/api/game/play", { uid, game, name: uname });
-        if (d._offline) {
+    document.querySelectorAll("[data-g]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const game = btn.dataset.g;
+        const d = await postApi("/api/game/play", { uid, game, name: uname });
+        if (d._offline || !d.stats) {
           let val = "";
           let win = false;
           if (game === "dice") {
@@ -1322,39 +1232,39 @@
           }
           localState.stats.plays += 1;
           if (win) localState.stats.wins += 1;
-          return pulseScreen(
+          return setScreen(
             "gameScreen",
             `نتیجه: ${val} | ${win ? "برد 🎉" : "باخت"}\nرکورد شما: ${localState.stats.wins} برد از ${localState.stats.plays} بازی`
           );
         }
-        pulseScreen(
+        setScreen(
           "gameScreen",
-          d.stats
-            ? `نتیجه: ${d.val} | ${d.win ? "برد 🎉" : "باخت"}\nرکورد شما: ${d.stats.wins} برد از ${d.stats.plays} بازی`
-            : d.error || "خطا"
+          `نتیجه: ${d.val} | ${d.win ? "برد 🎉" : "باخت"}\nرکورد شما: ${d.stats.wins} برد از ${d.stats.plays} بازی`
         );
-      };
+      });
     });
 
-    document.getElementById("btnTop").onclick = async () => {
+    document.getElementById("btnTop").addEventListener("click", async () => {
       if (!uid) {
-        return pulseScreen("gameScreen", `🥇 ${uname} — ${localState.stats.wins} برد از ${localState.stats.plays} بازی`);
+        return setScreen("gameScreen", `🥇 ${uname} — ${localState.stats.wins} برد از ${localState.stats.plays} بازی`);
       }
       try {
-        const d = await (await fetch("/api/leaderboard")).json();
+        const res = await fetch("/api/leaderboard");
+        if (!res.ok) throw new Error();
+        const d = await res.json();
         const top = d.top || [];
-        pulseScreen(
+        setScreen(
           "gameScreen",
           top.length
             ? top.map((r, i) => `${["🥇", "🥈", "🥉"][i] || i + 1 + "."} ${r.name} — ${r.wins} برد از ${r.plays}`).join("\n")
             : "هنوز امتیازی ثبت نشده است."
         );
-      } catch {
-        pulseScreen("gameScreen", "خطا در دریافت جدول برترین‌ها.");
+      } catch (_) {
+        setScreen("gameScreen", "خطا در دریافت جدول برترین‌ها.");
       }
-    };
+    });
 
-    sync();
+    syncStatus();
   </script>
 </body>
 </html>
